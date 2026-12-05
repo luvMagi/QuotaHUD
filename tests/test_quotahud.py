@@ -140,6 +140,44 @@ class SpriteAndHookTests(unittest.TestCase):
         self.assertEqual(len(rendered), 24)
         self.assertIn("██", rendered[0])
 
+    def test_sixel_and_kitty_encoders_produce_valid_sequences(self) -> None:
+        rows = [[(56, 189, 248, 255) if (x + y) % 2 == 0 else (0, 0, 0, 0) for x in range(12)] for y in range(16)]
+        sixel = sprite_stage.encode_rgba_to_sixel(rows, scale=3)
+        self.assertTrue(sixel.startswith('\x1bP0;1q"1;1;36;48'))
+        self.assertTrue(sixel.endswith("\x1b\\"))
+        self.assertIn("#0;2;", sixel)
+
+        kitty = sprite_stage.encode_rgba_to_kitty(rows, scale=2)
+        self.assertTrue(kitty.startswith("\x1b_Ga=T,f=32,s=24,v=32,o=z,q=2,C=1,"))
+        self.assertTrue(kitty.endswith("\x1b\\"))
+
+    def test_sprite_frame_names_and_2s_default_poll_interval(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gem = root / "gemini"
+            gem.mkdir()
+            rows = [[(240, 240, 240, 255) for _ in range(16)] for _ in range(20)]
+            (gem / "a_first.png").write_bytes(_make_png(16, 20, rows))
+            (gem / "b_second.png").write_bytes(_make_png(16, 20, rows))
+
+            sprites = sprite_stage.load_all_sprites(root)
+            sp = sprites["gemini"]
+            self.assertAlmostEqual(sp.fps, 0.5)  # 2s default poll cadence
+            self.assertEqual(sp.frame_info("idle", 0), ("a_first.png", 16, 20, 1, 2))
+            self.assertEqual(sp.frame_info("idle", 1), ("b_second.png", 16, 20, 2, 2))
+
+            lines, _payload = sprite_stage.render_stage_lines(
+                active_key="gemini",
+                sprites=sprites,
+                frame_index=1,
+                mood="idle",
+                headline="Test",
+                speech="Hello",
+                detail="detail",
+                graphics_mode="sixel",
+            )
+            self.assertIn("b_second.png (16x20 · 2/2)", lines[-1])
+
     def test_claude_statusline_hook_formatting(self) -> None:
         raw = {
             "model": {"display_name": "Sonnet"},
