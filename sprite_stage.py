@@ -767,7 +767,7 @@ def render_stage_lines(
         right.append(f"{ANSI_DIM}│{ANSI_RESET} {ANSI_WHITE}{padded_line}{ANSI_RESET} {ANSI_DIM}│{ANSI_RESET}")
     right.append(f"{ANSI_DIM}╰{'─' * (bubble_w + 2)}╯{ANSI_RESET}")
 
-    while len(right) < STAGE_ROWS - 4:
+    while len(right) < STAGE_ROWS - 5:
         right.append("")
 
     if char.has_rig:
@@ -790,6 +790,7 @@ def render_stage_lines(
 
     right.append(f"{ANSI_DIM}{i18n.truncate_display(i18n.t('stage.keys.row1', lang), 33)}{ANSI_RESET}")
     right.append(f"{ANSI_DIM}{i18n.truncate_display(i18n.t('stage.keys.row2', lang), 33)}{ANSI_RESET}")
+    right.append(f"{ANSI_DIM}{i18n.truncate_display(i18n.t('stage.keys.row3', lang), 33)}{ANSI_RESET}")
 
     while len(right) < STAGE_ROWS:
         right.append("")

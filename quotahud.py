@@ -2385,6 +2385,15 @@ def run_tui(*, timeout: float = 15.0, graphics_pref: str = "auto", lang_pref: st
                             banner_until = time.perf_counter() + 2.0
                             _draw(force_full=False, update_hud=True)
                     continue
+                if lower == "n":
+                    # Dialogue is plain text, so this works with or without a loaded rig.
+                    if not show_stats:
+                        dialogue_rotator.request_rotate(active_agent)
+                        banner_note = i18n.t("note.dialogue", lang)
+                        banner_until = time.perf_counter() + 2.0
+                        if _draw(force_full=False, update_hud=True):
+                            last_tick = time.perf_counter()
+                    continue
                 if lower in ("t", " "):
                     if not show_stats and active_char is not None and active_char.has_rig:
                         if active_char.trigger_all_random():
