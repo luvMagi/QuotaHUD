@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from PIL import Image
 
@@ -18,6 +19,7 @@ import animator  # noqa: E402
 import claude_statusline_hook  # noqa: E402
 import history_store  # noqa: E402
 import i18n  # noqa: E402
+import pillow_support  # noqa: E402
 import quotahud  # noqa: E402
 import sprite_stage  # noqa: E402
 
@@ -884,6 +886,50 @@ class HistoryLedgerTests(unittest.TestCase):
         mins = history_store.compute_active_minutes(timestamps)
         # 30s initial + 120s burst1 + 30s burst2 credit + 60s burst2 = 240s = 4.0 minutes
         self.assertAlmostEqual(mins, 4.0, places=2)
+
+
+class PillowOptionalTests(unittest.TestCase):
+    """Pillow is an optional runtime dependency; the stage degrades without it."""
+
+    def test_require_pillow_raises_with_actionable_message(self) -> None:
+        with mock.patch.object(pillow_support, "Image", None):
+            with self.assertRaises(pillow_support.PillowUnavailableError) as ctx:
+                pillow_support.require_pillow()
+        self.assertIn(pillow_support.PILLOW_INSTALL_COMMAND, str(ctx.exception))
+
+    def test_loader_degrades_to_placeholder_without_pillow(self) -> None:
+        with mock.patch.object(sprite_stage, "PILLOW_AVAILABLE", False):
+            char = sprite_stage.load_agent_character("claude", ROOT / "sprites")
+            self.assertFalse(char.has_rig)
+            self.assertEqual(char.error, pillow_support.PILLOW_MISSING_REASON)
+
+            res = sprite_stage.render_stage_lines(
+                active_key="claude",
+                characters={"claude": char},
+                headline="Status: Standby",
+                speech="Waiting",
+                detail="idle",
+                graphics_mode="sixel",
+            )
+
+        self.assertEqual(len(res.lines), sprite_stage.STAGE_ROWS)
+        self.assertIsNone(res.graphic_payload)
+        card = "\n".join(res.lines)
+        self.assertIn(pillow_support.PILLOW_INSTALL_COMMAND, card)
+        # The Pillow hint replaces the bundle hint rather than stacking with it.
+        self.assertNotIn("sprites/claude/", card)
+
+    def test_missing_bundle_card_still_points_at_sprites_dir(self) -> None:
+        # With Pillow present, an empty bundle slot keeps the original authoring hint.
+        card = "\n".join(sprite_stage._placeholder_portrait("codex"))
+        self.assertIn("sprites/codex/", card)
+        self.assertNotIn(pillow_support.PILLOW_INSTALL_COMMAND, card)
+
+    def test_pillow_hint_keys_exist_in_every_locale(self) -> None:
+        for lang in ("en", "zh", "ko", "ja"):
+            for key in ("stage.placeholder.no_pillow", "stage.placeholder.no_pillow_hint"):
+                value = i18n.t(key, lang)
+                self.assertFalse(value.startswith("stage.placeholder."), f"{lang}/{key} missing")
 
 
 if __name__ == "__main__":

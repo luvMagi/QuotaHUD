@@ -15,6 +15,10 @@ Supported terminal graphics backends (auto-detected, toggleable live with `[G]`)
 
 All image resizing uses `Image.Resampling.NEAREST` with integer multiples of the
 `96x128` logical pixel grid (`192x256`, `288x384`, `384x512`) to prevent mixels.
+
+Pillow is an optional runtime dependency (see `pillow_support`). Without it no rig
+loads and every agent falls back to the Placeholder Card, so the quota HUD above
+the stage keeps working on a bare interpreter.
 """
 from __future__ import annotations
 
@@ -26,10 +30,14 @@ from pathlib import Path
 from typing import Any
 import zlib
 
-from PIL import Image
-
 from animator import LayeredAnimator
 import i18n
+from pillow_support import (
+    PILLOW_AVAILABLE,
+    PILLOW_INSTALL_COMMAND,
+    PILLOW_MISSING_REASON,
+    Image,
+)
 
 ANSI_RESET = "\x1b[0m"
 ANSI_BOLD = "\x1b[1m"
@@ -606,9 +614,16 @@ def load_agent_character(
     Discovers known pose subfolders (`idle/`, `tired/`, ...) first, falling back to
     legacy single-bundle `sprites/<agent>/animator.json` for `idle`. Non-pose folders
     such as `bk/` or `source/` are intentionally ignored.
+
+    Without Pillow installed no rig can be decoded, so the character is returned
+    rig-less with `error` set and the stage renders its Placeholder Card.
     """
     meta = AGENT_META.get(agent_key, {"label": agent_key.title(), "archetype": "Agent"})
     char = LoadedCharacter(key=agent_key, name=meta["label"], archetype=meta["archetype"])
+    if not PILLOW_AVAILABLE:
+        char.error = PILLOW_MISSING_REASON
+        return char
+
     agent_dir = sprites_dir / agent_key
 
     for idx, pose in enumerate(KNOWN_POSES):
@@ -642,20 +657,44 @@ def load_all_characters(sprites_dir: Path) -> dict[str, LoadedCharacter]:
     return {key: load_agent_character(key, sprites_dir) for key in AGENT_ORDER}
 
 
-def _placeholder_portrait(agent_key: str, *, lang: str = i18n.DEFAULT_LANG) -> list[str]:
-    """Build a clean 48x32 placeholder card when an agent has no `animator.json` bundle yet."""
+def _placeholder_portrait(
+    agent_key: str,
+    *,
+    lang: str = i18n.DEFAULT_LANG,
+    missing_pillow: bool = False,
+) -> list[str]:
+    """Build a clean 48x32 placeholder card when an agent has no renderable rig.
+
+    Args:
+        agent_key: Agent the card stands in for (`gemini`, `codex`, `claude`).
+        lang: UI language for the card's hint lines.
+        missing_pillow: Show the Pillow install hint instead of the "drop a
+            `pixel-animator-v1` bundle here" hint, for when the bundle may well
+            exist but no rig could be decoded.
+
+    Returns:
+        `STAGE_ROWS` lines of framed, ANSI-styled placeholder card.
+    """
     meta = AGENT_META.get(agent_key, {"label": agent_key.title(), "archetype": "Agent", "accent": ANSI_CYAN})
     accent = meta["accent"]
     archetype = i18n.get_character_archetype(agent_key, lang) or meta["archetype"]
     w = STAGE_COLS
     inner = w - 2
+    if missing_pillow:
+        hint_top = i18n.t("stage.placeholder.no_pillow", lang)
+        hint_cmd = PILLOW_INSTALL_COMMAND
+        hint_bottom = i18n.t("stage.placeholder.no_pillow_hint", lang)
+    else:
+        hint_top = i18n.t("stage.placeholder.hint1", lang)
+        hint_cmd = f"sprites/{agent_key}/"
+        hint_bottom = i18n.t("stage.placeholder.hint3", lang)
     lines: list[str] = [f"{ANSI_DIM}┌{'─' * inner}┐{ANSI_RESET}"]
     center_rows = {
         11: f"{ANSI_BOLD}{accent}{i18n.pad_center(meta['label'].upper(), inner)}{ANSI_RESET}",
         13: f"{ANSI_DIM}{i18n.pad_center(i18n.truncate_display(archetype, inner), inner)}{ANSI_RESET}",
-        16: f"{ANSI_DIM}{i18n.pad_center(i18n.truncate_display(i18n.t('stage.placeholder.hint1', lang), inner), inner)}{ANSI_RESET}",
-        17: f"{ANSI_WHITE}{i18n.pad_center(f'sprites/{agent_key}/', inner)}{ANSI_RESET}",
-        19: f"{ANSI_DIM}{i18n.pad_center(i18n.truncate_display(i18n.t('stage.placeholder.hint3', lang), inner), inner)}{ANSI_RESET}",
+        16: f"{ANSI_DIM}{i18n.pad_center(i18n.truncate_display(hint_top, inner), inner)}{ANSI_RESET}",
+        17: f"{ANSI_WHITE}{i18n.pad_center(i18n.truncate_display(hint_cmd, inner), inner)}{ANSI_RESET}",
+        19: f"{ANSI_DIM}{i18n.pad_center(i18n.truncate_display(hint_bottom, inner), inner)}{ANSI_RESET}",
     }
     for row in range(1, STAGE_ROWS - 1):
         content = center_rows.get(row, " " * inner)
@@ -722,7 +761,7 @@ def render_stage_lines(
             raw_portrait = raw_portrait[:img_rows]
         portrait = [*raw_portrait, caption_line]
     else:
-        portrait = _placeholder_portrait(active_key, lang=lang)
+        portrait = _placeholder_portrait(active_key, lang=lang, missing_pillow=not PILLOW_AVAILABLE)
 
     meta = AGENT_META.get(active_key, {"label": active_key.title(), "archetype": "", "accent": ANSI_CYAN})
     accent = meta["accent"]

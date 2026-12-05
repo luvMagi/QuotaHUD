@@ -549,6 +549,8 @@
     "stage.detail_no_quota": "할당량 데이터 없음",
     "stage.placeholder.hint1": "pixel-animator-v1 번들 위치:",
     "stage.placeholder.hint3": "sprites.png + sprites.json + animator.json",
+    "stage.placeholder.no_pillow": "픽셀 스테이지에 Pillow 필요:",
+    "stage.placeholder.no_pillow_hint": "위쪽 쿼터 HUD는 그대로 작동합니다",
     "stage.telemetry.awaiting": "대기 중: animator.json",
     "stage.keys.row1": "[P]포즈  [M]표정  [T]동작 재생",
     "stage.keys.row2": "[+/-] 크기   [1-3] 캐릭터  [Tab]",

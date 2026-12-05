@@ -558,6 +558,8 @@
     "stage.detail_no_quota": "暂无额度数据",
     "stage.placeholder.hint1": "请放置 pixel-animator-v1 素材包至:",
     "stage.placeholder.hint3": "sprites.png + sprites.json + animator.json",
+    "stage.placeholder.no_pillow": "像素舞台需要 Pillow:",
+    "stage.placeholder.no_pillow_hint": "上方额度仪表盘不受影响",
     "stage.telemetry.awaiting": "等待素材: animator.json",
     "stage.keys.row1": "[P]姿态  [M]表情  [T]触发动作",
     "stage.keys.row2": "[+/-] 尺寸   [1-3] 角色    [Tab]",

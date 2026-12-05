@@ -6,7 +6,7 @@ Lightweight, cross-platform (Windows + Linux / Arch) Python TUI & CLI for tracki
 
 ## Features
 
-- **Minimal dependencies**: Python 3.11+ standard library + **Pillow** (`pip install pillow`) for multi-track pixel-art compositing. Zero NumPy, zero heavy UI frameworks.
+- **Minimal dependencies**: Python 3.11+ standard library only. **Pillow is optional** (`pip install pillow`) and needed solely for multi-track pixel-art compositing — without it the quota HUD runs unchanged and the mascot stage degrades to a Placeholder Card telling you how to enable it. Zero NumPy, zero heavy UI frameworks.
 - **100% official local interfaces (zero ban / 429 risk)**:
   | CLI | Data Source | Notes |
   | --- | --- | --- |
@@ -83,7 +83,7 @@ windowrulev2 = size 720 960, title:^(QuotaHUD)$
 
 ## Tests
 
-Run the `unittest` suite (Python 3.11+ + Pillow):
+Run the `unittest` suite (Python 3.11+ and Pillow — the suite exercises the pixel stage, so Pillow is required to run the tests even though it is optional at runtime):
 
 ```bash
 python -m unittest discover -s tests -v

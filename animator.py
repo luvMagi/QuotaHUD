@@ -9,6 +9,11 @@ Architecture (Asset + Controller Separation):
 
 Designed with zero heavy dependencies (Python stdlib + Pillow only) so both `asset-preview`
 and external TUI/desktop runtimes such as `QuotaHUD` can share this module verbatim.
+
+Pillow is resolved through `pillow_support` and is an optional runtime dependency:
+importing this module never fails on a bare interpreter. The two entry points that
+decode or composite pixels (`SpriteAtlas.load` and `pack_aseprite_atlas`) raise
+`PillowUnavailableError` instead, which callers degrade to a placeholder.
 """
 
 from __future__ import annotations
@@ -19,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+from pillow_support import Image, require_pillow
 
 MIN_DURATION_MS = 30
 MAX_DURATION_MS = 60_000
@@ -85,7 +90,12 @@ class SpriteAtlas:
 
     @classmethod
     def load(cls, atlas_json_path: Path) -> SpriteAtlas:
-        """Load an Aseprite-compatible JSON atlas and slice all RGBA frames."""
+        """Load an Aseprite-compatible JSON atlas and slice all RGBA frames.
+
+        Raises:
+            PillowUnavailableError: If Pillow is not installed.
+        """
+        require_pillow()
         resolved = atlas_json_path.resolve()
         raw = json.loads(resolved.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
@@ -719,7 +729,12 @@ def pack_aseprite_atlas(
     max_row_width: int = 1536,
     padding: int = 2,
 ) -> tuple[Path, Path]:
-    """Shelf-pack RGBA frames into a lossless PNG atlas + 100% standard Aseprite JSON (`json-array`)."""
+    """Shelf-pack RGBA frames into a lossless PNG atlas + 100% standard Aseprite JSON (`json-array`).
+
+    Raises:
+        PillowUnavailableError: If Pillow is not installed.
+    """
+    require_pillow()
     out_dir.mkdir(parents=True, exist_ok=True)
     src_w, src_h = canvas_size
 
