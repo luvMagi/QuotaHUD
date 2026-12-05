@@ -1,8 +1,12 @@
 __pycache__/
 *.py[cod]
 *.tmp
+data/
 .DS_Store
 Thumbs.db
 .idea/
 .vscode/
 .pytest_cache/
+
+# Sprite authoring scratch/backup bundles (ignored by the animator loader; see sprites/SPEC.md)
+sprites/*/bk/

@@ -1,30 +1,41 @@
 # QuotaHUD
 
-Zero-dependency, cross-platform (Windows + Linux / Arch) Python TUI & CLI for tracking **5-hour** and **7-day** subscription quota pacing across **Antigravity (`agy`)**, **Codex (`codex`)**, and **Claude Code (`claude`)** — built to help multi-subscription developers actually *use up* their paid weekly quotas instead of leaving value on the table.
+Lightweight, cross-platform (Windows + Linux / Arch) Python TUI & CLI for tracking **5-hour** and **7-day** subscription quota pacing and permanent token history across **Gemini (`agy`)**, **Codex (`codex`)**, and **Claude (`claude`)** — with a live multi-track pixel-art mascot stage (`pixel-animator-v1` + Aseprite Atlas).
+
+![QuotaHUD showcase](docs/assets/promo-8slot-showcase-compact.gif)
 
 ## Features
 
-- **Zero external dependencies**: Pure Python 3.11+ standard library only (`subprocess`, `json`, `struct`, `zlib`, `ctypes`). No `uv`, no `pip`, no Pillow.
+- **Minimal dependencies**: Python 3.11+ standard library + **Pillow** (`pip install pillow`) for multi-track pixel-art compositing. Zero NumPy, zero heavy UI frameworks.
 - **100% official local interfaces (zero ban / 429 risk)**:
   | CLI | Data Source | Notes |
   | --- | --- | --- |
-  | `agy` | `agy usage --json` | Live official CLI subcommand (Gemini pool; skips small 3P pool) |
-  | `codex` | `codex app-server` (`account/rateLimits/read`) | Live official JSON-RPC; falls back to `~/.codex/sessions/**/*.jsonl` |
-  | `claude` | Official `statusLine` hook -> `~/.cache/quotahud/claude.json` | Passive capture from Claude Code stdin; never calls unofficial OAuth endpoints or reads credentials |
+  | `Gemini` (`agy`) | `agy usage --json` | Live official CLI subcommand (Gemini pool; skips small 3P pool) |
+  | `Codex` (`codex`) | `codex app-server` (`account/rateLimits/read`) | Live official JSON-RPC; falls back to `~/.codex/sessions/**/*.jsonl` |
+  | `Claude` (`claude`) | Official `statusLine` hook -> `<repo>/data/claude.json` | Passive capture from Claude Code stdin; never calls unofficial OAuth endpoints or reads credentials |
 - **3-Signal Aviation Pacing HUD (Fixed `USED %`)**:
   - `█` — **Current used %** (green within pace, yellow ahead of pace, red near cap)
   - `│` — **Target pace line** (where you should be right now to finish 100% by reset)
-  - `▒◆` / `»` — **Projected end-of-window usage** at your current burn rate (magenta `▒◆ USE!` = lagging behind pace, go burn it; yellow `» fast` = ahead of pace, with exact projected `est N%`)
-  - Early-window guard (`5h < 20m` or `7d < 6h` with `< 15%` used) shows `early` to prevent false spikes.
-- **Fleet Sustainability (`FLEET(3)`) & `>> USE NEXT:` Coach**:
-  - Computes combined 5h & 7d continuous-subscription sustainability across all 3 pools plus the earliest staggered refill countdown.
-  - Highlights expiring 5h surpluses and untouched/lagging 7d quotas so you know which agent to switch to next.
+  - `▒◆` / `»` — **Projected end-of-window usage** at your current burn rate (conclusion-first `LOW ~68%` / `OK ~95%` / `FAST ~118%` / `CAP ~145%`, plus `Cap ETA`: `safe` / `in 18m` / `MAXED!`)
+  - Early-window guard (`5h < 20m` or `7d < 6h` with `< 15%` used) shows `fresh` to prevent false spikes.
+- **Pool Sustainability (`POOL(3)`) & `>> USE NEXT:` Coach**:
+  - Computes combined 5h (`ok` / `≈cap` / `fast`) & 7d (`room` / `optimal` / `runway`) continuous-subscription sustainability across all 3 pools plus the earliest staggered `next reset:`.
+  - Highlights expiring 5h surpluses and untouched/lagging 7d quotas while respecting 7d rationing vetoes.
+- **4-Language i18n (`en`, `zh`, `ko`, `ja`)**:
+  - Zero-dependency `i18n.py` + `locales/{en,zh,ko,ja}.json` with East Asian display-width alignment (`wcwidth`) and CJK/Korean/Japanese speech-bubble wrapping.
+  - Switch live in TUI with **`[L]`** (persisted in `data/settings.json`) or launch with `--lang {auto,en,zh,ko,ja}`.
+- **Permanent Append-Only JSONL Ledger & Interactive Charts (`<repo>/data/`)**:
+  - All runtime caches and permanent history stay strictly inside `<repo>/data/` (gitignored, zero clutter in `~/`).
+  - Permanently appends quota % snapshots (`data/quota_snapshots.jsonl`) and deduplicated per-turn token events (`data/token_events.jsonl`) read offline from local CLI session logs (never auto-cleaned, zero network calls).
+  - Press **`[S]`** in TUI for built-in 7-day token/model analytics, or press **`[E]`** (or run `python quotahud.py --report`) to open a self-contained offline HTML SVG chart dashboard (`data/report.html`).
 - **Instant-Open TUI + Borderless Draggable Window**:
-  - Opens immediately from the last local snapshot (`~/.cache/quotahud/last_snapshot.json`) without querying CLIs until you press **`[R]`**.
+  - Opens immediately from the last local snapshot (`<repo>/data/last_snapshot.json`) without querying CLIs until you press **`[R]`**.
   - On Windows (`86x54`), launches a fixed-size borderless Windows Terminal window you can drag from anywhere inside the client area, automatically remembering its last coordinates.
-- **Built-In Pixel-Art Mascot Stage**:
-  - Pure-stdlib 8-bit PNG decoder renders `48x64` transparent portrait sprites (3:4 half-block `▀`, 3,072 sharp TrueColor pixels) or `<= 24x32` chunky `██` mosaic icons with multi-frame flicker-free animation and mood-reactive dialogue.
-  - Drop custom sprites for `gemini`, `codex`, and `claude` into `sprites/<agent>/` and press `[R]` to hot-reload. See [`sprites/SPEC.md`](sprites/SPEC.md).
+- **Living Multi-Track Pixel-Art Mascot Stage (`pixel-animator-v1`)**:
+  - Powered by `animator.py` (`SpriteAtlas` + `LayeredAnimator`) loading standard 3-file Aseprite + `pixel-animator-v1` pose bundles (`idle/`, `tired/`, or single-bundle root) under `sprites/<agent>/`.
+  - Automatic quota-driven pose switching (`Near Cap` -> `tired`, normal -> `idle`) with per-agent manual preview (`[P]` pose toggle), independent random tracks (`ears`/`eyes` for Gemini, `ornament`/`eyes`/`brooch` for Claude, `tired_motion` when tired), expression cycling (`[M]`), on-demand triggers (`[T]`), and character-aware `[R]` refresh reactions.
+  - High-precision Windows-stable render loop (`time.perf_counter()` + `winmm.timeBeginPeriod(1)`), bounded `128`-entry LRU Sixel/Kitty/Halfblock cache keyed by pose + `rig.state_signature()`, flicker-free Sixel `P2=0` in-place overwrite, and crisp `NEAREST` integer multiples of the `96x128` grid (`192x256` / `288x384` / `384x512`).
+  - See [`sprites/SPEC.md`](sprites/SPEC.md).
 
 ## Usage
 
@@ -32,8 +43,14 @@ Zero-dependency, cross-platform (Windows + Linux / Arch) Python TUI & CLI for tr
 # One-shot print (queries all 3 CLIs and updates local snapshot)
 python quotahud.py
 
-# Interactive TUI (instant open; [R] Refresh, [1-3]/[Tab] Character, [Q] Quit)
-python quotahud.py --tui
+# Interactive TUI (instant open; [R] Refresh, [S] Stats, [L] Lang, [P] Pose, [M] Expr, [T] Trigger, [+/-] Size, [1-3] Girl, [Q] Quit)
+python quotahud.py --tui --lang auto
+
+# Sync local read-only token logs and open interactive HTML chart report
+python quotahud.py --report
+
+# Sync local token logs into data/token_events.jsonl only
+python quotahud.py --sync-tokens
 
 # Machine-readable JSON output (for Waybar / scripts)
 python quotahud.py --json
@@ -66,7 +83,7 @@ windowrulev2 = size 720 960, title:^(QuotaHUD)$
 
 ## Tests
 
-Zero dependencies — run with Python's standard library:
+Run the `unittest` suite (Python 3.11+ + Pillow):
 
 ```bash
 python -m unittest discover -s tests -v

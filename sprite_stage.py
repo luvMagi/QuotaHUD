@@ -1,32 +1,35 @@
-"""Zero-dependency pure-stdlib PNG sprite decoder and multi-protocol terminal renderer.
+"""Multi-track `pixel-animator-v1` character stage and terminal graphics renderer.
 
-Designed as the runtime sprite stage for `quotahud.py` (no Pillow or third-party
-packages required on Windows or Arch Linux).
+Loads standard 3-file Aseprite + `pixel-animator-v1` bundles under `sprites/<agent>/`:
+- Multi-state layout: `sprites/<agent>/<pose>/` (`idle/`, `tired/`, ...)
+- Legacy single-state layout: `sprites/<agent>/` (mapped to `idle`)
+Each bundle contains:
+- `sprites.png`   (lossless packed RGBA atlas)
+- `sprites.json`  (standard Aseprite `json-array` / `json-hash` atlas metadata)
+- `animator.json` (`pixel-animator-v1` independent parallel tracks)
 
-Supported rendering backends (auto-detected, toggleable live with `[G]`):
-- `sixel`:     Real monitor pixels via Sixel (`\x1bP0;1q...\x1b\\`), native on
-               Windows Terminal, foot, WezTerm, mlterm
-- `kitty`:     Lossless 32-bit RGBA via Kitty Graphics Protocol (`\x1b_G...\x1b\\`),
-               native on kitty, Ghostty, WezTerm
-- `halfblock`: Universal TrueColor Unicode fallback (`▀` / `██`), works everywhere
+Supported terminal graphics backends (auto-detected, toggleable live with `[G]`):
+- `sixel`:     Real monitor pixels via Sixel (`P2=0` overwrite-bg for zero flicker)
+- `kitty`:     Lossless 32-bit RGBA via Kitty Graphics Protocol (`\x1b_G...\x1b\\`)
+- `halfblock`: Universal TrueColor Unicode fallback (`▀`/`▄`)
 
-Supported asset formats under `sprites/<agent>/`:
-1. Frame sequence PNGs (`idle_01.png`, `idle_02.png`, ...) with optional `sprite.json`
-2. Horizontal sprite sheet PNG (`sheet.png` + `sprite.json` with `frame_width`/`frame_height`)
+All image resizing uses `Image.Resampling.NEAREST` with integer multiples of the
+`96x128` logical pixel grid (`192x256`, `288x384`, `384x512`) to prevent mixels.
 """
 from __future__ import annotations
 
 import base64
-from collections import Counter
+from collections import OrderedDict
 from dataclasses import dataclass, field
-import json
 import os
 from pathlib import Path
-import struct
 from typing import Any
 import zlib
 
-PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+from PIL import Image
+
+from animator import LayeredAnimator
+import i18n
 
 ANSI_RESET = "\x1b[0m"
 ANSI_BOLD = "\x1b[1m"
@@ -42,6 +45,19 @@ ANSI_MAGENTA = "\x1b[95m"
 ANSI_WHITE = "\x1b[97m"
 
 AGENT_ORDER = ("gemini", "codex", "claude")
+KNOWN_POSES: tuple[str, ...] = ("idle", "tired", "happy", "working", "sleep")
+DEFAULT_POSE = "idle"
+TIRED_MOODS: frozenset[str] = frozenset(
+    {
+        "cap",
+        "all_cap",
+        "exhausted_7d",
+        "exhausted_5h",
+        "cap_7d",
+        "cap_5h",
+        "pose_locked_tired",
+    }
+)
 
 AGENT_META: dict[str, dict[str, str]] = {
     "gemini": {
@@ -63,19 +79,20 @@ AGENT_META: dict[str, dict[str, str]] = {
 
 STAGE_COLS = 48  # left portrait canvas width in terminal columns
 STAGE_ROWS = 32  # left portrait canvas height in terminal rows
-MOSAIC_MAX_W = STAGE_COLS // 2
-MOSAIC_MAX_H = STAGE_ROWS
-STAGE_SPRITE_W = STAGE_COLS
-STAGE_SPRITE_H = STAGE_ROWS * 2
+STAGE_RIGHT_COL = STAGE_COLS + 4  # 1-based terminal column where the right info panel begins
 
-# Default target physical pixel footprint for Sixel/Kitty (fits cleanly above the bottom filename row).
-DEFAULT_GRAPHIC_BOX_W = 384
-DEFAULT_GRAPHIC_BOX_H = 512
-DEFAULT_SLIDESHOW_FPS = 0.5  # 2.0 seconds per image
-MIN_PIXEL_SCALE = 1
-MAX_PIXEL_SCALE = 8
+# Integer multiples of the 96x128 logical pixel grid to eliminate mixels.
+LOGICAL_GRID_W = 96
+LOGICAL_GRID_H = 128
+GRAPHIC_SIZE_PRESETS: tuple[tuple[int, int], ...] = (
+    (192, 256),  # 2x logical grid
+    (288, 384),  # 3x logical grid
+    (384, 512),  # 4x logical grid (native master size)
+)
+DEFAULT_SIZE_PRESET_INDEX = 2
 
-RgbaGrid = list[list[tuple[int, int, int, int]]]
+MAX_FRAME_CACHE_ENTRIES = 128
+DEFAULT_SIXEL_BG: tuple[int, int, int] = (12, 12, 12)  # matches dark terminal bg for P2=0 overwrite
 
 
 def detect_graphics_mode(preferred: str = "auto") -> str:
@@ -86,286 +103,57 @@ def detect_graphics_mode(preferred: str = "auto") -> str:
 
     term = os.environ.get("TERM", "").lower()
     term_prog = os.environ.get("TERM_PROGRAM", "").lower()
-    if os.environ.get("KITTY_WINDOW_ID") or term in ("xterm-kitty", "xterm-ghostty") or term_prog in ("ghostty", "wezterm"):
+    if (
+        os.environ.get("KITTY_WINDOW_ID")
+        or term in ("xterm-kitty", "xterm-ghostty")
+        or term_prog in ("ghostty", "wezterm")
+    ):
         return "kitty"
     if os.environ.get("WT_SESSION") or term.startswith("foot") or term_prog == "mlterm":
         return "sixel"
     return "halfblock"
 
 
-def default_pixel_scale(width: int, height: int) -> int:
-    """Compute a crisp integer pixel scale fitting comfortably inside the stage box."""
-    if width <= 0 or height <= 0:
-        return 4
-    scale = min(DEFAULT_GRAPHIC_BOX_W // width, DEFAULT_GRAPHIC_BOX_H // height)
-    return max(MIN_PIXEL_SCALE, min(MAX_PIXEL_SCALE, scale))
+def resolve_target_size(preset_index: int) -> tuple[int, int]:
+    """Clamp `preset_index` and return the corresponding integer-multiple `(w, h)` size."""
+    clamped = max(0, min(len(GRAPHIC_SIZE_PRESETS) - 1, int(preset_index)))
+    return GRAPHIC_SIZE_PRESETS[clamped]
 
 
-@dataclass
-class LoadedSprite:
-    """Decoded RGBA frames plus lazy-cached ANSI/Sixel/Kitty payloads per state."""
-
-    key: str
-    name: str
-    archetype: str
-    fps: float = DEFAULT_SLIDESHOW_FPS
-    width: int = 0
-    height: int = 0
-    states: dict[str, list[list[str]]] = field(default_factory=dict)
-    raw_states: dict[str, list[RgbaGrid]] = field(default_factory=dict)
-    name_states: dict[str, list[str]] = field(default_factory=dict)
-    _graphic_cache: dict[tuple[str, str, int, int], str] = field(default_factory=dict, repr=False)
-    error: str | None = None
-
-    @property
-    def has_frames(self) -> bool:
-        return any(bool(frames) for frames in self.states.values())
-
-    def resolve_state(self, mood: str) -> str | None:
-        """Pick the best available state key for the requested mood."""
-        for candidate in (mood, "idle", "default"):
-            if self.states.get(candidate):
-                return candidate
-        for key, frames in self.states.items():
-            if frames:
-                return key
-        return None
-
-    def frames_for(self, mood: str) -> list[list[str]]:
-        """Return pre-rendered half-block ANSI frames for the requested mood."""
-        state = self.resolve_state(mood)
-        return self.states.get(state, []) if state else []
-
-    def raw_frames_for(self, mood: str) -> list[RgbaGrid]:
-        """Return decoded RGBA pixel grids for the requested mood."""
-        state = self.resolve_state(mood)
-        return self.raw_states.get(state, []) if state else []
-
-    def frame_info(self, mood: str, frame_index: int) -> tuple[str, int, int, int, int]:
-        """Return `(filename, width, height, 1_based_pos, total_frames)` for the active frame."""
-        state = self.resolve_state(mood)
-        if not state:
-            return ("", 0, 0, 0, 0)
-        raw_frames = self.raw_states.get(state) or []
-        names = self.name_states.get(state) or []
-        if not raw_frames:
-            return ("", 0, 0, 0, 0)
-        idx = frame_index % len(raw_frames)
-        grid = raw_frames[idx]
-        h = len(grid)
-        w = len(grid[0]) if h else 0
-        fname = names[idx] if idx < len(names) else f"frame_{idx + 1}.png"
-        return (fname, w, h, idx + 1, len(raw_frames))
-
-    def graphic_payload(self, mode: str, mood: str, frame_index: int, scale: int) -> str | None:
-        """Return a cached Sixel or Kitty escape payload for the requested frame and scale."""
-        state = self.resolve_state(mood)
-        if not state:
-            return None
-        raw_frames = self.raw_states.get(state)
-        if not raw_frames:
-            return None
-        idx = frame_index % len(raw_frames)
-        cache_key = (mode, state, idx, scale)
-        cached = self._graphic_cache.get(cache_key)
-        if cached is not None:
-            return cached
-        grid = raw_frames[idx]
-        if mode == "sixel":
-            payload = encode_rgba_to_sixel(grid, scale=scale)
-        elif mode == "kitty":
-            payload = encode_rgba_to_kitty(grid, scale=scale)
-        else:
-            return None
-        self._graphic_cache[cache_key] = payload
-        return payload
+def resize_nearest(image: Image.Image, target_size: tuple[int, int]) -> Image.Image:
+    """Resize an RGBA image strictly via `Image.Resampling.NEAREST` (zero mixels)."""
+    rgba = image.convert("RGBA")
+    if rgba.size == target_size:
+        return rgba
+    return rgba.resize(target_size, Image.Resampling.NEAREST)
 
 
-def _paeth_predictor(a: int, b: int, c: int) -> int:
-    """Standard PNG Paeth filter predictor."""
-    p = a + b - c
-    pa = abs(p - a)
-    pb = abs(p - b)
-    pc = abs(p - c)
-    if pa <= pb and pa <= pc:
-        return a
-    if pb <= pc:
-        return b
-    return c
+def _detect_integer_logical_grid(
+    rgba: Image.Image,
+    target_size: tuple[int, int],
+) -> tuple[Image.Image, int]:
+    """Exploit exact `96x128` logical-grid pixel art for ultra-fast lossless Sixel RLE.
 
-
-def decode_png_rgba(path: Path) -> tuple[int, int, RgbaGrid]:
-    """Decode a standard 8-bit non-interlaced PNG into an RGBA 2D pixel grid."""
-    raw = path.read_bytes()
-    if len(raw) < 8 or raw[:8] != PNG_SIGNATURE:
-        raise ValueError(f"{path.name}: not a valid PNG file")
-
-    pos = 8
-    width = height = bit_depth = color_type = interlace = 0
-    palette: list[tuple[int, int, int]] = []
-    trns: bytes = b""
-    idat_parts: list[bytes] = []
-
-    while pos + 8 <= len(raw):
-        length, chunk_type = struct.unpack(">I4s", raw[pos : pos + 8])
-        pos += 8
-        chunk_data = raw[pos : pos + length]
-        pos += length + 4  # skip CRC32
-
-        if chunk_type == b"IHDR":
-            width, height, bit_depth, color_type, _comp, _filt, interlace = struct.unpack(
-                ">IIBBBBB", chunk_data
-            )
-        elif chunk_type == b"PLTE":
-            palette = [
-                (chunk_data[i], chunk_data[i + 1], chunk_data[i + 2])
-                for i in range(0, len(chunk_data) - 2, 3)
-            ]
-        elif chunk_type == b"tRNS":
-            trns = chunk_data
-        elif chunk_type == b"IDAT":
-            idat_parts.append(chunk_data)
-        elif chunk_type == b"IEND":
-            break
-
-    if bit_depth != 8:
-        raise ValueError(f"{path.name}: only 8-bit PNG supported (got {bit_depth}-bit)")
-    if interlace != 0:
-        raise ValueError(f"{path.name}: interlaced PNG is not supported")
-    if color_type not in (0, 2, 3, 4, 6):
-        raise ValueError(f"{path.name}: unsupported PNG color type {color_type}")
-
-    bpp_map = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
-    bpp = bpp_map[color_type]
-    stride = width * bpp
-    decompressed = zlib.decompress(b"".join(idat_parts))
-
-    expected = height * (stride + 1)
-    if len(decompressed) < expected:
-        raise ValueError(f"{path.name}: truncated IDAT stream")
-
-    prev_row = bytearray(stride)
-    pixels: RgbaGrid = []
-    offset = 0
-
-    for _y in range(height):
-        filt = decompressed[offset]
-        offset += 1
-        scan = bytearray(decompressed[offset : offset + stride])
-        offset += stride
-
-        if filt == 0:
-            pass
-        elif filt == 1:
-            for i in range(bpp, stride):
-                scan[i] = (scan[i] + scan[i - bpp]) & 0xFF
-        elif filt == 2:
-            for i in range(stride):
-                scan[i] = (scan[i] + prev_row[i]) & 0xFF
-        elif filt == 3:
-            for i in range(stride):
-                left = scan[i - bpp] if i >= bpp else 0
-                scan[i] = (scan[i] + ((left + prev_row[i]) >> 1)) & 0xFF
-        elif filt == 4:
-            for i in range(stride):
-                left = scan[i - bpp] if i >= bpp else 0
-                up = prev_row[i]
-                up_left = prev_row[i - bpp] if i >= bpp else 0
-                scan[i] = (scan[i] + _paeth_predictor(left, up, up_left)) & 0xFF
-        else:
-            raise ValueError(f"{path.name}: unknown PNG filter {filt}")
-
-        row_rgba: list[tuple[int, int, int, int]] = []
-        if color_type == 6:
-            for i in range(0, stride, 4):
-                row_rgba.append((scan[i], scan[i + 1], scan[i + 2], scan[i + 3]))
-        elif color_type == 2:
-            for i in range(0, stride, 3):
-                row_rgba.append((scan[i], scan[i + 1], scan[i + 2], 255))
-        elif color_type == 3:
-            for idx in scan:
-                r, g, b = palette[idx] if idx < len(palette) else (0, 0, 0)
-                a = trns[idx] if idx < len(trns) else 255
-                row_rgba.append((r, g, b, a))
-        elif color_type == 4:
-            for i in range(0, stride, 2):
-                v = scan[i]
-                row_rgba.append((v, v, v, scan[i + 1]))
-        else:
-            for v in scan:
-                row_rgba.append((v, v, v, 255))
-
-        pixels.append(row_rgba)
-        prev_row = scan
-
-    return width, height, pixels
-
-
-def _quantize_for_sixel(pixels: RgbaGrid, max_colors: int = 250) -> tuple[list[tuple[int, int, int]], list[list[int]]]:
-    """Quantize opaque RGBA pixels into at most `max_colors` RGB palette entries.
-
-    Returns `(palette, index_grid)` where `-1` denotes transparent (`alpha < 128`).
-    Exact and lossless whenever unique opaque colors <= `max_colors`.
+    If both source and target are exact integer multiples of `96x128` and downscaling
+    to `96x128` reproduces the source bit-for-bit, encode at `96x128` with RLE `scale`.
+    Otherwise fall back to `scale=1` at the exact `NEAREST`-resized `target_size`.
     """
-    unique: dict[tuple[int, int, int], int] = {}
-    for row in pixels:
-        for r, g, b, a in row:
-            if a >= 128:
-                rgb = (r, g, b)
-                if rgb not in unique:
-                    unique[rgb] = len(unique)
-
-    if len(unique) <= max_colors:
-        palette = [rgb for rgb, _ in sorted(unique.items(), key=lambda kv: kv[1])]
-        grid = [
-            [unique[(r, g, b)] if a >= 128 else -1 for r, g, b, a in row]
-            for row in pixels
-        ]
-        return palette, grid
-
-    # 5-bit RGB bucketing (32x32x32) keeping top frequent buckets by mean color.
-    bucket_counts: Counter[tuple[int, int, int]] = Counter()
-    bucket_sums: dict[tuple[int, int, int], list[int]] = {}
-    for row in pixels:
-        for r, g, b, a in row:
-            if a < 128:
-                continue
-            bk = (r >> 3, g >> 3, b >> 3)
-            bucket_counts[bk] += 1
-            acc = bucket_sums.get(bk)
-            if acc is None:
-                bucket_sums[bk] = [r, g, b]
-            else:
-                acc[0] += r
-                acc[1] += g
-                acc[2] += b
-
-    top_buckets = [bk for bk, _ in bucket_counts.most_common(max_colors)]
-    palette: list[tuple[int, int, int]] = []
-    bk_to_idx: dict[tuple[int, int, int], int] = {}
-    for idx, bk in enumerate(top_buckets):
-        cnt = bucket_counts[bk]
-        sr, sg, sb = bucket_sums[bk]
-        palette.append((sr // cnt, sg // cnt, sb // cnt))
-        bk_to_idx[bk] = idx
-
-    def _map_bk(bk: tuple[int, int, int]) -> int:
-        hit = bk_to_idx.get(bk)
-        if hit is not None:
-            return hit
-        r, g, b = (bk[0] << 3) + 4, (bk[1] << 3) + 4, (bk[2] << 3) + 4
-        best = min(
-            range(len(palette)),
-            key=lambda i: (r - palette[i][0]) ** 2 + (g - palette[i][1]) ** 2 + (b - palette[i][2]) ** 2,
-        )
-        bk_to_idx[bk] = best
-        return best
-
-    grid = [
-        [_map_bk((r >> 3, g >> 3, b >> 3)) if a >= 128 else -1 for r, g, b, a in row]
-        for row in pixels
-    ]
-    return palette, grid
+    tw, th = target_size
+    sw, sh = rgba.size
+    if (
+        tw % LOGICAL_GRID_W == 0
+        and th % LOGICAL_GRID_H == 0
+        and (tw // LOGICAL_GRID_W) == (th // LOGICAL_GRID_H)
+        and (tw // LOGICAL_GRID_W) >= 2
+        and sw % LOGICAL_GRID_W == 0
+        and sh % LOGICAL_GRID_H == 0
+    ):
+        logical = rgba.resize((LOGICAL_GRID_W, LOGICAL_GRID_H), Image.Resampling.NEAREST)
+        if sw == LOGICAL_GRID_W and sh == LOGICAL_GRID_H:
+            return logical, tw // LOGICAL_GRID_W
+        if logical.resize((sw, sh), Image.Resampling.NEAREST).tobytes() == rgba.tobytes():
+            return logical, tw // LOGICAL_GRID_W
+    return resize_nearest(rgba, target_size), 1
 
 
 def _sixel_rle(chars: list[str], scale: int) -> str:
@@ -392,30 +180,115 @@ def _sixel_rle(chars: list[str], scale: int) -> str:
     return "".join(out)
 
 
-def encode_rgba_to_sixel(pixels: RgbaGrid, *, scale: int = 4) -> str:
-    """Encode an RGBA pixel grid to a transparent-background Sixel escape sequence.
+def _build_sixel_palette(
+    rgba: Image.Image,
+    *,
+    budget: int,
+    color_offset: int,
+) -> tuple[list[tuple[int, int, int]], list[list[int]]]:
+    """Map opaque pixels (`alpha >= 128`) to palette registers starting at `color_offset`."""
+    w, h = rgba.size
+    raw = rgba.tobytes()
+    stride = w * 4
 
-    Uses crisp nearest-neighbor integer scaling (`scale`) and RLE compression.
+    unique: dict[tuple[int, int, int], int] = {}
+    rows_rgba: list[list[tuple[int, int, int, int]]] = []
+    exceeded = False
+
+    for y in range(h):
+        base = y * stride
+        row: list[tuple[int, int, int, int]] = []
+        for x in range(0, stride, 4):
+            r = raw[base + x]
+            g = raw[base + x + 1]
+            b = raw[base + x + 2]
+            a = raw[base + x + 3]
+            row.append((r, g, b, a))
+            if a >= 128 and not exceeded:
+                rgb = (r, g, b)
+                if rgb not in unique:
+                    if len(unique) >= budget:
+                        exceeded = True
+                    else:
+                        unique[rgb] = len(unique) + color_offset
+        rows_rgba.append(row)
+
+    if not exceeded:
+        palette = [rgb for rgb, _ in sorted(unique.items(), key=lambda kv: kv[1])]
+        idx_grid = [
+            [unique[(r, g, b)] if a >= 128 else 0 for r, g, b, a in row]
+            for row in rows_rgba
+        ]
+        return palette, idx_grid
+
+    # Fallback: Pillow median-cut quantization without dithering (pure Pillow, zero NumPy).
+    quantized = rgba.convert("RGB").quantize(
+        colors=budget,
+        method=Image.Quantize.MEDIANCUT,
+        dither=Image.Dither.NONE,
+    )
+    raw_pal = quantized.getpalette() or []
+    q_bytes = quantized.tobytes()
+    max_q = 0
+    idx_grid = []
+    for y in range(h):
+        row_rgba = rows_rgba[y]
+        row_q_off = y * w
+        idx_row: list[int] = []
+        for x in range(w):
+            if row_rgba[x][3] >= 128:
+                qi = q_bytes[row_q_off + x]
+                if qi > max_q:
+                    max_q = qi
+                idx_row.append(qi + color_offset)
+            else:
+                idx_row.append(0)
+        idx_grid.append(idx_row)
+
+    used_count = min(budget, max_q + 1)
+    palette = [
+        (raw_pal[i * 3], raw_pal[i * 3 + 1], raw_pal[i * 3 + 2])
+        for i in range(used_count)
+    ]
+    return palette, idx_grid
+
+
+def encode_image_to_sixel(
+    image: Image.Image,
+    *,
+    target_size: tuple[int, int] | None = None,
+    opaque_bg: tuple[int, int, int] = DEFAULT_SIXEL_BG,
+    max_colors: int = 248,
+) -> str:
+    """Encode an RGBA Pillow image to a flicker-free `P2=0` Sixel escape sequence.
+
+    Uses `P2=0` with color register `#0` set to `opaque_bg` so every animation frame
+    atomically overwrites previous pixels (including newly transparent ear-fold regions)
+    without erasing the terminal cells first.
     """
-    src_h = len(pixels)
-    src_w = len(pixels[0]) if src_h else 0
-    if src_w == 0 or src_h == 0:
+    rgba = image.convert("RGBA")
+    if rgba.width <= 0 or rgba.height <= 0:
         return ""
 
-    scale = max(MIN_PIXEL_SCALE, min(MAX_PIXEL_SCALE, int(scale)))
+    out_size = target_size if target_size is not None else rgba.size
+    work_img, scale = _detect_integer_logical_grid(rgba, out_size)
+    src_w, src_h = work_img.size
     out_w = src_w * scale
     out_h = src_h * scale
 
-    palette, idx_grid = _quantize_for_sixel(pixels)
+    budget = max(2, max_colors - 1)
+    palette, idx_grid = _build_sixel_palette(work_img, budget=budget, color_offset=1)
     if not palette:
         return ""
 
-    # P2=1 -> keep untouched background pixels transparent.
-    parts: list[str] = [f'\x1bP0;1q"1;1;{out_w};{out_h}']
-    for c_idx, (r, g, b) in enumerate(palette):
+    full_palette = [opaque_bg, *palette]
+    # Explicitly emit register #0 for every transparent pixel across the full `out_w x out_h`
+    # raster (including empty top/bottom bands and right margins) so terminals like Windows
+    # Terminal never leave edge/corner ghosting from previous animation frames.
+    parts: list[str] = [f'\x1bP0;0q"1;1;{out_w};{out_h}']
+    for c_idx, (r, g, b) in enumerate(full_palette):
         parts.append(f"#{c_idx};2;{round(r * 100 / 255)};{round(g * 100 / 255)};{round(b * 100 / 255)}")
 
-    # Emit 6-physical-pixel-tall Sixel bands.
     for band_y in range(0, out_h, 6):
         band_rows: list[list[int]] = []
         active_colors: set[int] = set()
@@ -425,17 +298,16 @@ def encode_rgba_to_sixel(pixels: RgbaGrid, *, scale: int = 4) -> str:
                 break
             src_row = idx_grid[py // scale]
             band_rows.append(src_row)
-            for cid in src_row:
-                if cid >= 0:
-                    active_colors.add(cid)
+            active_colors.update(src_row)
 
         if not active_colors:
             parts.append("-")
             continue
 
         ordered_colors = sorted(active_colors)
-        for ci_pos, cid in enumerate(ordered_colors):
-            masks: list[int] = [0] * src_w
+        last_pos = len(ordered_colors) - 1
+        for pos, cid in enumerate(ordered_colors):
+            masks = [0] * src_w
             last_nonzero = -1
             for bit, src_row in enumerate(band_rows):
                 bit_val = 1 << bit
@@ -447,144 +319,76 @@ def encode_rgba_to_sixel(pixels: RgbaGrid, *, scale: int = 4) -> str:
             if last_nonzero < 0:
                 continue
             chars = [chr(63 + m) for m in masks[: last_nonzero + 1]]
-            sep = "-" if ci_pos == len(ordered_colors) - 1 else "$"
+            sep = "-" if pos == last_pos else "$"
             parts.append(f"#{cid}{_sixel_rle(chars, scale)}{sep}")
 
     parts.append("\x1b\\")
     return "".join(parts)
 
 
-def encode_rgba_to_kitty(pixels: RgbaGrid, *, scale: int = 4) -> str:
-    """Encode an RGBA pixel grid to a lossless zlib-compressed Kitty Graphics payload."""
-    src_h = len(pixels)
-    src_w = len(pixels[0]) if src_h else 0
-    if src_w == 0 or src_h == 0:
+def encode_image_to_kitty(
+    image: Image.Image,
+    *,
+    target_size: tuple[int, int] | None = None,
+) -> str:
+    """Encode an RGBA Pillow image to a lossless zlib-compressed Kitty Graphics payload."""
+    rgba = image.convert("RGBA")
+    if rgba.width <= 0 or rgba.height <= 0:
         return ""
+    if target_size is not None and rgba.size != target_size:
+        rgba = resize_nearest(rgba, target_size)
 
-    scale = max(MIN_PIXEL_SCALE, min(MAX_PIXEL_SCALE, int(scale)))
-    out_w = src_w * scale
-    out_h = src_h * scale
-
-    raw = bytearray()
-    for row in pixels:
-        scaled_row = bytearray()
-        for r, g, b, a in row:
-            px_bytes = bytes((r, g, b, a))
-            scaled_row.extend(px_bytes * scale)
-        for _ in range(scale):
-            raw.extend(scaled_row)
-
-    b64 = base64.b64encode(zlib.compress(bytes(raw), level=6)).decode("ascii")
+    width, height = rgba.size
+    b64 = base64.b64encode(zlib.compress(rgba.tobytes(), level=6)).decode("ascii")
     chunk_size = 4096
     chunks = [b64[i : i + chunk_size] for i in range(0, len(b64), chunk_size)]
     out: list[str] = []
     for idx, chunk in enumerate(chunks):
         more = 1 if idx < len(chunks) - 1 else 0
         if idx == 0:
-            out.append(f"\x1b_Ga=T,f=32,s={out_w},v={out_h},o=z,q=2,C=1,m={more};{chunk}\x1b\\")
+            out.append(f"\x1b_Ga=T,f=32,s={width},v={height},o=z,q=2,C=1,m={more};{chunk}\x1b\\")
         else:
             out.append(f"\x1b_Gm={more};{chunk}\x1b\\")
     return "".join(out)
 
 
-def _resize_nearest(pixels: RgbaGrid, target_w: int, target_h: int) -> RgbaGrid:
-    """Nearest-neighbor resize to preserve sharp pixel-art edges."""
-    src_h = len(pixels)
-    src_w = len(pixels[0]) if src_h else 0
-    if src_w == target_w and src_h == target_h:
-        return pixels
-    out: RgbaGrid = []
-    for y in range(target_h):
-        sy = min(src_h - 1, int(y * src_h / target_h))
-        src_row = pixels[sy]
-        out.append([src_row[min(src_w - 1, int(x * src_w / target_w))] for x in range(target_w)])
-    return out
-
-
-def _render_rgba_mosaic_blocks(pixels: RgbaGrid, *, canvas_cols: int = STAGE_COLS) -> list[str]:
-    """Render chunky pixel art using full-block `██` (1px = 2 cols x 1 row, razor-sharp mosaic)."""
-    src_h = len(pixels)
-    src_w = len(pixels[0]) if src_h else 0
-    if src_w == 0 or src_h == 0:
-        return []
-
-    rendered_w = src_w * 2
-    pad_left = max(0, (canvas_cols - rendered_w) // 2)
-    pad_right = max(0, canvas_cols - rendered_w - pad_left)
-    left_str = " " * pad_left
-    right_str = " " * pad_right
-
-    lines: list[str] = []
-    for row in pixels:
-        parts: list[str] = [left_str] if pad_left else []
-        last_style = ""
-        for r, g, b, a in row:
-            if a < 128:
-                if last_style:
-                    parts.append(ANSI_RESET)
-                    last_style = ""
-                parts.append("  ")
-            else:
-                style = f"\x1b[38;2;{r};{g};{b}m"
-                if style != last_style:
-                    parts.append(style)
-                    last_style = style
-                parts.append("██")
-        if last_style:
-            parts.append(ANSI_RESET)
-        if pad_right:
-            parts.append(right_str)
-        lines.append("".join(parts))
-    return lines
-
-
-def render_rgba_to_halfblocks(
-    pixels: RgbaGrid,
+def render_image_to_halfblocks(
+    image: Image.Image,
     *,
-    max_w: int = STAGE_SPRITE_W,
-    max_h: int = STAGE_SPRITE_H,
+    max_cols: int = STAGE_COLS,
+    max_rows: int = STAGE_ROWS - 1,
 ) -> list[str]:
-    """Convert an RGBA pixel grid into crisp TrueColor ANSI lines.
-
-    Sprites <= 24x32 px automatically use full-block `██` mosaic mode (1px = 2 cols x 1 row)
-    for sharp retro square blocks. Larger sprites use half-block `▀` mode up to native 48x64 px.
-    """
-    src_h = len(pixels)
-    src_w = len(pixels[0]) if src_h else 0
-    if src_w == 0 or src_h == 0:
+    """Render an RGBA Pillow image into centered TrueColor ANSI half-block (`▀`/`▄`) lines."""
+    rgba = image.convert("RGBA")
+    src_w, src_h = rgba.size
+    if src_w <= 0 or src_h <= 0:
         return []
 
-    if src_w <= MOSAIC_MAX_W and src_h <= MOSAIC_MAX_H:
-        return _render_rgba_mosaic_blocks(pixels, canvas_cols=STAGE_COLS)
+    max_h = max(2, max_rows * 2)
+    scale = min(max_cols / src_w, max_h / src_h)
+    new_w = max(2, int(round(src_w * scale)))
+    new_h = max(2, int(round(src_h * scale)))
+    if new_h % 2 == 1:
+        new_h = max(2, new_h - 1)
+    if (new_w, new_h) != (src_w, src_h):
+        rgba = rgba.resize((new_w, new_h), Image.Resampling.NEAREST)
 
-    if src_w > max_w or src_h > max_h:
-        scale = min(max_w / src_w, max_h / src_h)
-        new_w = max(2, int(round(src_w * scale)))
-        new_h = max(2, int(round(src_h * scale)))
-        if new_h % 2 == 1:
-            new_h = max(2, new_h - 1)
-        pixels = _resize_nearest(pixels, new_w, new_h)
-        src_h = new_h
-        src_w = new_w
-
-    if src_h % 2 == 1:
-        pixels = [*pixels, [(0, 0, 0, 0)] * src_w]
-        src_h += 1
-
-    pad_left = max(0, (STAGE_COLS - src_w) // 2)
-    pad_right = max(0, STAGE_COLS - src_w - pad_left)
+    raw = rgba.tobytes()
+    stride = new_w * 4
+    pad_left = max(0, (max_cols - new_w) // 2)
+    pad_right = max(0, max_cols - new_w - pad_left)
     left_str = " " * pad_left
     right_str = " " * pad_right
 
     lines: list[str] = []
-    for y in range(0, src_h, 2):
-        top_row = pixels[y]
-        bot_row = pixels[y + 1]
+    for y in range(0, new_h, 2):
+        top_off = y * stride
+        bot_off = (y + 1) * stride
         parts: list[str] = [left_str] if pad_left else []
         last_style = ""
-        for x in range(src_w):
-            r1, g1, b1, a1 = top_row[x]
-            r2, g2, b2, a2 = bot_row[x]
+        for x in range(0, stride, 4):
+            r1, g1, b1, a1 = raw[top_off + x], raw[top_off + x + 1], raw[top_off + x + 2], raw[top_off + x + 3]
+            r2, g2, b2, a2 = raw[bot_off + x], raw[bot_off + x + 1], raw[bot_off + x + 2], raw[bot_off + x + 3]
             t_vis = a1 >= 128
             b_vis = a2 >= 128
 
@@ -621,150 +425,237 @@ def render_rgba_to_halfblocks(
     return lines
 
 
-def _slice_horizontal_sheet(pixels: RgbaGrid, frame_w: int, frame_h: int) -> list[RgbaGrid]:
-    """Slice a horizontal sprite sheet RGBA grid into individual frames."""
-    total_h = len(pixels)
-    total_w = len(pixels[0]) if total_h else 0
-    if frame_w <= 0 or frame_h <= 0 or total_w < frame_w or total_h < frame_h:
-        return []
-    count = total_w // frame_w
-    frames: list[RgbaGrid] = []
-    for idx in range(count):
-        x0 = idx * frame_w
-        frames.append([row[x0 : x0 + frame_w] for row in pixels[:frame_h]])
-    return frames
+class GraphicFrameCache:
+    """Bounded `OrderedDict` LRU cache for encoded Sixel / Kitty / Halfblock payloads."""
+
+    def __init__(self, maxsize: int = MAX_FRAME_CACHE_ENTRIES) -> None:
+        self.maxsize = max(1, int(maxsize))
+        self._store: OrderedDict[tuple[Any, ...], str | list[str]] = OrderedDict()
+        self.hits: int = 0
+        self.misses: int = 0
+
+    def get(self, key: tuple[Any, ...]) -> str | list[str] | None:
+        val = self._store.get(key)
+        if val is not None:
+            self._store.move_to_end(key)
+            self.hits += 1
+        return val
+
+    def put(self, key: tuple[Any, ...], value: str | list[str]) -> None:
+        self.misses += 1
+        self._store[key] = value
+        self._store.move_to_end(key)
+        while len(self._store) > self.maxsize:
+            self._store.popitem(last=False)
+
+    def clear(self) -> None:
+        self._store.clear()
+
+    def __len__(self) -> int:
+        return len(self._store)
 
 
-def load_agent_sprite(agent_key: str, sprites_dir: Path) -> LoadedSprite:
-    """Load all sprite frames for one agent (`gemini`, `codex`, `claude`)."""
+@dataclass
+class LoadedCharacter:
+    """One agent mascot backed by one or more `pixel-animator-v1` `LayeredAnimator` poses."""
+
+    key: str
+    name: str
+    archetype: str
+    rigs: dict[str, LayeredAnimator] = field(default_factory=dict)
+    active_pose: str = DEFAULT_POSE
+    error: str | None = None
+    pose_errors: dict[str, str] = field(default_factory=dict)
+    cache: GraphicFrameCache = field(default_factory=lambda: GraphicFrameCache(MAX_FRAME_CACHE_ENTRIES))
+
+    @property
+    def rig(self) -> LayeredAnimator | None:
+        return self.rigs.get(self.active_pose)
+
+    @rig.setter
+    def rig(self, value: LayeredAnimator | None) -> None:
+        if value is None:
+            self.rigs.pop(self.active_pose, None)
+        else:
+            self.rigs[self.active_pose] = value
+
+    @property
+    def has_rig(self) -> bool:
+        return self.rig is not None
+
+    @property
+    def available_poses(self) -> tuple[str, ...]:
+        return tuple(self.rigs.keys())
+
+    def has_pose(self, pose: str) -> bool:
+        return pose in self.rigs
+
+    def set_pose(self, pose: str) -> bool:
+        """Switch active pose rig if available; returns True if pose changed."""
+        if pose not in self.rigs or pose == self.active_pose:
+            return False
+        self.active_pose = pose
+        return True
+
+    def resolve_pose_for_mood(self, mood: str) -> str:
+        """Map a HUD mood ID to the best available pose (`tired` or `idle`)."""
+        if mood in TIRED_MOODS and "tired" in self.rigs:
+            return "tired"
+        if DEFAULT_POSE in self.rigs:
+            return DEFAULT_POSE
+        return next(iter(self.rigs), DEFAULT_POSE)
+
+    @property
+    def canvas_size(self) -> tuple[int, int]:
+        rig = self.rig
+        return rig.size if rig is not None else (0, 0)
+
+    def state_signature(self) -> tuple[Any, ...]:
+        rig = self.rig
+        if rig is None:
+            return ()
+        return (self.active_pose, *rig.state_signature())
+
+    def status_summary(self) -> str:
+        rig = self.rig
+        return rig.status_summary() if rig is not None else ""
+
+    def next_deadline_ms(self) -> float | None:
+        rig = self.rig
+        return rig.next_deadline_ms() if rig is not None else None
+
+    def advance(self, delta_ms: float) -> bool:
+        rig = self.rig
+        return rig.advance(delta_ms) if rig is not None else False
+
+    def set_state(self, track_id: str, state_name: str) -> bool:
+        rig = self.rig
+        return rig.set_state(track_id, state_name) if rig is not None else False
+
+    def trigger_track(self, track_id: str, clip_tag: str | None = None) -> bool:
+        rig = self.rig
+        return rig.trigger_track(track_id, clip_tag=clip_tag) if rig is not None else False
+
+    def trigger_all_random(self) -> bool:
+        rig = self.rig
+        return rig.trigger_all_random() if rig is not None else False
+
+    def cycle_state_tracks(self) -> str | None:
+        rig = self.rig
+        return rig.cycle_state_tracks() if rig is not None else None
+
+    def trigger_refresh_reaction(self) -> bool:
+        """Trigger a character- and pose-appropriate reaction on HUD refresh.
+
+        Returns True if a temporary `mouth` expression was activated and should auto-revert.
+        """
+        rig = self.rig
+        if rig is None:
+            return False
+
+        if self.active_pose == "tired":
+            if not rig.trigger_track("tired_motion"):
+                rig.trigger_all_random()
+            return False
+
+        mouth_activated = rig.set_state("mouth", "happy_fang")
+        triggered = False
+        for track_id in ("ears", "brooch", "ornament"):
+            if rig.trigger_track(track_id):
+                triggered = True
+        if not triggered and not mouth_activated:
+            rig.trigger_all_random()
+        return mouth_activated
+
+    def render_payload(
+        self,
+        *,
+        graphics_mode: str,
+        target_size: tuple[int, int],
+    ) -> tuple[str | list[str] | None, bool]:
+        """Return `(encoded_payload, cache_hit)` using `(mode, w, h, state_signature())`."""
+        rig = self.rig
+        if rig is None:
+            return None, True
+
+        cache_key = (graphics_mode, target_size[0], target_size[1], self.state_signature())
+        cached = self.cache.get(cache_key)
+        if cached is not None:
+            return cached, True
+
+        composed = rig.compose()
+        if graphics_mode == "sixel":
+            payload: str | list[str] = encode_image_to_sixel(composed, target_size=target_size)
+        elif graphics_mode == "kitty":
+            payload = encode_image_to_kitty(composed, target_size=target_size)
+        else:
+            payload = render_image_to_halfblocks(composed)
+
+        self.cache.put(cache_key, payload)
+        return payload, False
+
+
+def load_agent_character(
+    agent_key: str,
+    sprites_dir: Path,
+    *,
+    seed: int | None = None,
+) -> LoadedCharacter:
+    """Load one agent's `pixel-animator-v1` pose rig(s) from `sprites/<agent>/`.
+
+    Discovers known pose subfolders (`idle/`, `tired/`, ...) first, falling back to
+    legacy single-bundle `sprites/<agent>/animator.json` for `idle`. Non-pose folders
+    such as `bk/` or `source/` are intentionally ignored.
+    """
     meta = AGENT_META.get(agent_key, {"label": agent_key.title(), "archetype": "Agent"})
-    sprite = LoadedSprite(key=agent_key, name=meta["label"], archetype=meta["archetype"])
+    char = LoadedCharacter(key=agent_key, name=meta["label"], archetype=meta["archetype"])
     agent_dir = sprites_dir / agent_key
-    if not agent_dir.is_dir():
-        return sprite
 
-    manifest_path = agent_dir / "sprite.json"
-    manifest: dict[str, Any] = {}
-    if manifest_path.exists():
-        try:
-            parsed = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if isinstance(parsed, dict):
-                manifest = parsed
-        except (OSError, json.JSONDecodeError) as exc:
-            sprite.error = f"invalid sprite.json: {exc}"
-            return sprite
-
-    if isinstance(manifest.get("name"), str) and manifest["name"].strip():
-        sprite.name = manifest["name"].strip()
-    if isinstance(manifest.get("archetype"), str) and manifest["archetype"].strip():
-        sprite.archetype = manifest["archetype"].strip()
-    if isinstance(manifest.get("fps"), (int, float)) and manifest["fps"] > 0:
-        sprite.fps = max(0.5, min(20.0, float(manifest["fps"])))
-
-    # Mode 1: Horizontal sprite sheet
-    if isinstance(manifest.get("sheet"), str):
-        sheet_name = manifest["sheet"]
-        sheet_path = agent_dir / sheet_name
-        if sheet_path.is_file():
-            try:
-                _w, h, px = decode_png_rgba(sheet_path)
-                fw = int(manifest.get("frame_width") or h)
-                fh = int(manifest.get("frame_height") or h)
-                raw_frames = _slice_horizontal_sheet(px, fw, fh)
-                if raw_frames:
-                    sprite.width, sprite.height = fw, fh
-                    sprite.raw_states["idle"] = raw_frames
-                    sprite.states["idle"] = [render_rgba_to_halfblocks(f) for f in raw_frames]
-                    sprite.name_states["idle"] = [f"{sheet_name}#{i + 1}" for i in range(len(raw_frames))]
-                    return sprite
-            except Exception as exc:
-                sprite.error = str(exc)
-                return sprite
-
-    # Mode 2: Explicit state -> PNG file list
-    states_cfg = manifest.get("states")
-    if isinstance(states_cfg, dict) and states_cfg:
-        for state_name, files in states_cfg.items():
-            if not isinstance(files, list):
-                continue
-            raw_list: list[RgbaGrid] = []
-            ansi_list: list[list[str]] = []
-            name_list: list[str] = []
-            for fname in files:
-                fpath = agent_dir / str(fname)
-                if not fpath.is_file():
-                    continue
-                try:
-                    w, h, px = decode_png_rgba(fpath)
-                    if sprite.width == 0:
-                        sprite.width, sprite.height = w, h
-                    raw_list.append(px)
-                    ansi_list.append(render_rgba_to_halfblocks(px))
-                    name_list.append(fpath.name)
-                except Exception as exc:
-                    sprite.error = str(exc)
-            if raw_list:
-                sprite.raw_states[str(state_name)] = raw_list
-                sprite.states[str(state_name)] = ansi_list
-                sprite.name_states[str(state_name)] = name_list
-        if sprite.has_frames:
-            return sprite
-
-    # Mode 3: Auto-discover sorted *.png files
-    raw_auto: list[RgbaGrid] = []
-    ansi_auto: list[list[str]] = []
-    name_auto: list[str] = []
-    for fpath in sorted(agent_dir.glob("*.png")):
-        try:
-            w, h, px = decode_png_rgba(fpath)
-            if sprite.width == 0:
-                sprite.width, sprite.height = w, h
-            raw_auto.append(px)
-            ansi_auto.append(render_rgba_to_halfblocks(px))
-            name_auto.append(fpath.name)
-        except Exception as exc:
-            sprite.error = str(exc)
-    if raw_auto:
-        sprite.raw_states["idle"] = raw_auto
-        sprite.states["idle"] = ansi_auto
-        sprite.name_states["idle"] = name_auto
-
-    return sprite
-
-
-def sprites_dir_signature(sprites_dir: Path) -> tuple[tuple[str, str, int], ...]:
-    """Cheap directory fingerprint for detecting newly added/updated PNGs during 2s polling."""
-    sig: list[tuple[str, str, int]] = []
-    for key in AGENT_ORDER:
-        agent_dir = sprites_dir / key
-        if not agent_dir.is_dir():
+    for idx, pose in enumerate(KNOWN_POSES):
+        pose_anim = agent_dir / pose / "animator.json"
+        if not pose_anim.is_file():
             continue
-        for fpath in sorted(agent_dir.iterdir()):
-            if fpath.is_file() and (fpath.suffix.lower() == ".png" or fpath.name == "sprite.json"):
-                try:
-                    sig.append((key, fpath.name, fpath.stat().st_mtime_ns))
-                except OSError:
-                    pass
-    return tuple(sig)
+        pose_seed = (seed + idx) if seed is not None else None
+        try:
+            char.rigs[pose] = LayeredAnimator.load(pose_anim, seed=pose_seed)
+        except Exception as exc:
+            char.pose_errors[pose] = str(exc)
+
+    if DEFAULT_POSE not in char.rigs:
+        root_anim = agent_dir / "animator.json"
+        if root_anim.is_file():
+            try:
+                idle_rig = LayeredAnimator.load(root_anim, seed=seed)
+                char.rigs = {DEFAULT_POSE: idle_rig, **char.rigs}
+            except Exception as exc:
+                char.pose_errors.setdefault(DEFAULT_POSE, str(exc))
+
+    if char.rigs:
+        char.active_pose = DEFAULT_POSE if DEFAULT_POSE in char.rigs else next(iter(char.rigs))
+    elif char.pose_errors:
+        char.error = next(iter(char.pose_errors.values()))
+    return char
 
 
-def load_all_sprites(sprites_dir: Path) -> dict[str, LoadedSprite]:
-    """Load sprites for all configured agents (`gemini`, `codex`, `claude`)."""
-    return {key: load_agent_sprite(key, sprites_dir) for key in AGENT_ORDER}
+def load_all_characters(sprites_dir: Path) -> dict[str, LoadedCharacter]:
+    """Load all configured agent characters (`gemini`, `codex`, `claude`)."""
+    return {key: load_agent_character(key, sprites_dir) for key in AGENT_ORDER}
 
 
-def _placeholder_portrait(agent_key: str) -> list[str]:
-    """Build a clean 48x32 placeholder card when an agent has no PNG sprites yet."""
+def _placeholder_portrait(agent_key: str, *, lang: str = i18n.DEFAULT_LANG) -> list[str]:
+    """Build a clean 48x32 placeholder card when an agent has no `animator.json` bundle yet."""
     meta = AGENT_META.get(agent_key, {"label": agent_key.title(), "archetype": "Agent", "accent": ANSI_CYAN})
     accent = meta["accent"]
+    archetype = i18n.get_character_archetype(agent_key, lang) or meta["archetype"]
     w = STAGE_COLS
     inner = w - 2
     lines: list[str] = [f"{ANSI_DIM}┌{'─' * inner}┐{ANSI_RESET}"]
     center_rows = {
-        12: f"{ANSI_BOLD}{accent}{meta['label'].upper():^{inner}}{ANSI_RESET}",
-        14: f"{ANSI_DIM}{meta['archetype']:^{inner}}{ANSI_RESET}",
-        17: f"{ANSI_DIM}{'drop transparent PNG(s) into:':^{inner}}{ANSI_RESET}",
-        18: f"{ANSI_WHITE}{f'sprites/{agent_key}/':^{inner}}{ANSI_RESET}",
+        11: f"{ANSI_BOLD}{accent}{i18n.pad_center(meta['label'].upper(), inner)}{ANSI_RESET}",
+        13: f"{ANSI_DIM}{i18n.pad_center(i18n.truncate_display(archetype, inner), inner)}{ANSI_RESET}",
+        16: f"{ANSI_DIM}{i18n.pad_center(i18n.truncate_display(i18n.t('stage.placeholder.hint1', lang), inner), inner)}{ANSI_RESET}",
+        17: f"{ANSI_WHITE}{i18n.pad_center(f'sprites/{agent_key}/', inner)}{ANSI_RESET}",
+        19: f"{ANSI_DIM}{i18n.pad_center(i18n.truncate_display(i18n.t('stage.placeholder.hint3', lang), inner), inner)}{ANSI_RESET}",
     }
     for row in range(1, STAGE_ROWS - 1):
         content = center_rows.get(row, " " * inner)
@@ -774,64 +665,54 @@ def _placeholder_portrait(agent_key: str) -> list[str]:
 
 
 def _wrap_text(text: str, width: int) -> list[str]:
-    """Simple word-wrap for ASCII/English speech bubble text."""
-    words = text.split()
-    lines: list[str] = []
-    cur = ""
-    for word in words:
-        if not cur:
-            cur = word
-        elif len(cur) + 1 + len(word) <= width:
-            cur += " " + word
-        else:
-            lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
-    return lines or [""]
+    """Display-width-aware word and CJK character wrapper for speech bubble text."""
+    return i18n.wrap_display(text, width)
+
+
+@dataclass
+class StageRenderResult:
+    """Rendered lower stage lines plus optional graphic overlay and cache metadata."""
+
+    lines: list[str]
+    right_lines: list[str]
+    caption_line: str
+    graphic_payload: str | None
+    cache_hit: bool
+    target_size: tuple[int, int]
+    state_sig: tuple[Any, ...]
 
 
 def render_stage_lines(
     *,
     active_key: str,
-    sprites: dict[str, LoadedSprite],
-    frame_index: int,
-    mood: str,
+    characters: dict[str, LoadedCharacter],
     headline: str,
     speech: str,
     detail: str,
     graphics_mode: str = "halfblock",
-    pixel_scale: int | None = None,
-) -> tuple[list[str], str | None]:
-    """Compose the 32-row stage plus optional Sixel/Kitty graphics overlay payload.
+    size_preset_index: int = DEFAULT_SIZE_PRESET_INDEX,
+    pose_mode: str = "auto",
+    lang: str = i18n.DEFAULT_LANG,
+) -> StageRenderResult:
+    """Compose the 32-row stage plus optional Sixel/Kitty payload from `LayeredAnimator`."""
+    char = characters.get(active_key) or LoadedCharacter(
+        key=active_key, name=active_key.title(), archetype=""
+    )
+    target_size = resolve_target_size(size_preset_index)
+    payload, cache_hit = char.render_payload(graphics_mode=graphics_mode, target_size=target_size)
+    graphic_payload = payload if isinstance(payload, str) and payload else None
+    halfblock_lines = payload if isinstance(payload, list) else None
 
-    Returns `(lines, graphic_payload)`. When `graphic_payload` is non-None, the left
-    48 columns of `lines` are blank spaces so the caller can position the cursor at
-    the stage origin and emit `graphic_payload` cleanly without disturbing right-side text.
-    """
-    sprite = sprites.get(active_key) or LoadedSprite(key=active_key, name=active_key.title(), archetype="")
-    frames = sprite.frames_for(mood)
-    fname, fw, fh, f_pos, f_total = sprite.frame_info(mood, frame_index)
-    use_graphic = graphics_mode in ("sixel", "kitty") and sprite.has_frames
-    eff_scale = pixel_scale if pixel_scale is not None else default_pixel_scale(fw or sprite.width, fh or sprite.height)
-
-    graphic_payload: str | None = None
-    if use_graphic:
-        graphic_payload = sprite.graphic_payload(graphics_mode, mood, frame_index, eff_scale)
-
-    # Reserve the bottom row of the left stage for the active image filename caption.
     caption_line = " " * STAGE_COLS
-    if fname:
-        raw_cap = f"{fname} ({fw}x{fh} · {f_pos}/{f_total})"
-        if len(raw_cap) > STAGE_COLS:
-            raw_cap = raw_cap[: STAGE_COLS - 1] + "…"
-        caption_line = f"{ANSI_BOLD}{ANSI_WHITE}{raw_cap:^{STAGE_COLS}}{ANSI_RESET}"
+    if char.has_rig:
+        raw_cap = i18n.truncate_display(char.status_summary() or "base:idle", STAGE_COLS)
+        caption_line = f"{ANSI_DIM}{i18n.pad_center(raw_cap, STAGE_COLS)}{ANSI_RESET}"
 
-    img_rows = STAGE_ROWS - 1  # top 31 rows for image, row 32 for filename caption
+    img_rows = STAGE_ROWS - 1
     if graphic_payload:
         portrait = [" " * STAGE_COLS for _ in range(img_rows)] + [caption_line]
-    elif frames:
-        raw_portrait = frames[frame_index % len(frames)]
+    elif halfblock_lines:
+        raw_portrait = list(halfblock_lines)
         if len(raw_portrait) < img_rows:
             pad_top = (img_rows - len(raw_portrait)) // 2
             pad_bot = img_rows - len(raw_portrait) - pad_top
@@ -841,15 +722,16 @@ def render_stage_lines(
             raw_portrait = raw_portrait[:img_rows]
         portrait = [*raw_portrait, caption_line]
     else:
-        portrait = _placeholder_portrait(active_key)
+        portrait = _placeholder_portrait(active_key, lang=lang)
 
     meta = AGENT_META.get(active_key, {"label": active_key.title(), "archetype": "", "accent": ANSI_CYAN})
     accent = meta["accent"]
+    archetype = i18n.get_character_archetype(active_key, lang) or char.archetype
 
     tabs: list[str] = []
     for idx, key in enumerate(AGENT_ORDER, start=1):
         lbl = AGENT_META[key]["label"]
-        loaded = sprites[key].has_frames if key in sprites else False
+        loaded = characters[key].has_rig if key in characters else False
         dot = "*" if loaded else ""
         if key == active_key:
             tabs.append(f"{ANSI_BOLD}{AGENT_META[key]['accent']}[{idx}]{lbl}{dot}{ANSI_RESET}")
@@ -859,46 +741,69 @@ def render_stage_lines(
     bubble_w = 29
     wrapped = _wrap_text(speech, bubble_w)[:5]
 
+    pose_badge = ""
+    if char.has_rig and (len(char.available_poses) > 1 or char.active_pose != DEFAULT_POSE):
+        pose_lbl = i18n.t(f"stage.pose.{char.active_pose}", lang)
+        if pose_lbl.startswith("stage.pose."):
+            pose_lbl = char.active_pose
+        mode_key = "stage.pose_mode.auto" if pose_mode == "auto" else "stage.pose_mode.lock"
+        mode_tag = i18n.t(mode_key, lang)
+        badge_color = ANSI_BRIGHT_YELLOW if char.active_pose == "tired" else ANSI_CYAN
+        pose_badge = f"  {badge_color}[{pose_lbl}·{mode_tag}]{ANSI_RESET}"
+
     right: list[str] = [
         " ".join(tabs),
         f"{ANSI_DIM}{'─' * 33}{ANSI_RESET}",
-        f"{ANSI_BOLD}{accent}{sprite.name}{ANSI_RESET}",
-        f"{ANSI_DIM}{sprite.archetype[:33]}{ANSI_RESET}",
+        f"{ANSI_BOLD}{accent}{char.name}{ANSI_RESET}{pose_badge}",
+        f"{ANSI_DIM}{i18n.truncate_display(archetype, 33)}{ANSI_RESET}",
         "",
-        f"{ANSI_BOLD}{ANSI_WHITE}{headline[:33]}{ANSI_RESET}",
-        f"{ANSI_DIM}{detail[:33]}{ANSI_RESET}",
+        f"{ANSI_BOLD}{ANSI_WHITE}{i18n.truncate_display(headline, 33)}{ANSI_RESET}",
+        f"{ANSI_DIM}{i18n.truncate_display(detail, 33)}{ANSI_RESET}",
         "",
         f"{ANSI_DIM}╭{'─' * (bubble_w + 2)}╮{ANSI_RESET}",
     ]
     for line in wrapped:
-        right.append(f"{ANSI_DIM}│{ANSI_RESET} {ANSI_WHITE}{line:<{bubble_w}}{ANSI_RESET} {ANSI_DIM}│{ANSI_RESET}")
+        padded_line = i18n.pad_right(i18n.truncate_display(line, bubble_w), bubble_w)
+        right.append(f"{ANSI_DIM}│{ANSI_RESET} {ANSI_WHITE}{padded_line}{ANSI_RESET} {ANSI_DIM}│{ANSI_RESET}")
     right.append(f"{ANSI_DIM}╰{'─' * (bubble_w + 2)}╯{ANSI_RESET}")
 
     while len(right) < STAGE_ROWS - 4:
         right.append("")
 
-    if sprite.has_frames:
+    if char.has_rig:
         if graphic_payload:
-            out_w = fw * eff_scale
-            out_h = fh * eff_scale
-            right.append(f"{ANSI_BRIGHT_CYAN}{graphics_mode} {eff_scale}x ({out_w}x{out_h}px){ANSI_RESET}")
+            tw, th = target_size
+            grid_mult = tw // LOGICAL_GRID_W if tw % LOGICAL_GRID_W == 0 else 1
+            right.append(f"{ANSI_BRIGHT_CYAN}{graphics_mode} {grid_mult}x ({tw}x{th}px){ANSI_RESET}")
         else:
-            mode_tag = "mosaic ██" if (fw <= MOSAIC_MAX_W and fh <= MOSAIC_MAX_H) else "half ▀"
-            right.append(f"{ANSI_DIM}{fw}x{fh} {mode_tag}{ANSI_RESET}")
-        interval_s = 1.0 / sprite.fps if sprite.fps > 0 else 2.0
-        right.append(f"{ANSI_DIM}poll: {interval_s:.1f}s · {f_pos}/{f_total}{ANSI_RESET}")
-    elif sprite.error:
-        right.append(f"{ANSI_BRIGHT_RED}err: {sprite.error[:27]}{ANSI_RESET}")
+            cw, ch = char.canvas_size
+            right.append(f"{ANSI_DIM}halfblock ▀ ({cw}x{ch}){ANSI_RESET}")
+        right.append(
+            f"{ANSI_DIM}lru: {len(char.cache)}/{char.cache.maxsize} · hits {char.cache.hits}{ANSI_RESET}"
+        )
+    elif char.error:
+        right.append(f"{ANSI_BRIGHT_RED}err: {i18n.truncate_display(char.error, 27)}{ANSI_RESET}")
         right.append("")
     else:
         right.append(f"{ANSI_DIM}render: {graphics_mode}{ANSI_RESET}")
-        right.append(f"{ANSI_DIM}sprite: awaiting PNG{ANSI_RESET}")
+        right.append(f"{ANSI_DIM}{i18n.truncate_display(i18n.t('stage.telemetry.awaiting', lang), 33)}{ANSI_RESET}")
 
-    right.append(f"{ANSI_DIM}[G] mode  [+/-] scale  [N] next{ANSI_RESET}")
-    right.append(f"{ANSI_DIM}[1-3] girl · [Tab] switch{ANSI_RESET}")
+    right.append(f"{ANSI_DIM}{i18n.truncate_display(i18n.t('stage.keys.row1', lang), 33)}{ANSI_RESET}")
+    right.append(f"{ANSI_DIM}{i18n.truncate_display(i18n.t('stage.keys.row2', lang), 33)}{ANSI_RESET}")
+
+    while len(right) < STAGE_ROWS:
+        right.append("")
 
     composed: list[str] = []
     for row in range(STAGE_ROWS):
-        r_text = right[row] if row < len(right) else ""
-        composed.append(f" {portrait[row]}  {r_text}")
-    return composed, graphic_payload
+        composed.append(f" {portrait[row]}  {right[row]}")
+
+    return StageRenderResult(
+        lines=composed,
+        right_lines=right[:STAGE_ROWS],
+        caption_line=caption_line,
+        graphic_payload=graphic_payload,
+        cache_hit=cache_hit,
+        target_size=target_size,
+        state_sig=char.state_signature(),
+    )
