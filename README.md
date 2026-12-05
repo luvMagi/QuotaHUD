@@ -21,7 +21,7 @@ Zero-dependency, cross-platform (Windows + Linux / Arch) Python TUI & CLI for tr
   - Highlights expiring 5h surpluses and untouched/lagging 7d quotas so you know which agent to switch to next.
 - **Instant-Open TUI + Borderless Draggable Window**:
   - Opens immediately from the last local snapshot (`~/.cache/quotahud/last_snapshot.json`) without querying CLIs until you press **`[R]`**.
-  - On Windows (`86x50`), launches a fixed-size borderless Windows Terminal window you can drag from anywhere inside the client area, automatically remembering its last coordinates.
+  - On Windows (`86x54`), launches a fixed-size borderless Windows Terminal window you can drag from anywhere inside the client area, automatically remembering its last coordinates.
 - **Built-In Pixel-Art Mascot Stage**:
   - Pure-stdlib 8-bit PNG decoder renders `48x64` transparent portrait sprites (3:4 half-block `▀`, 3,072 sharp TrueColor pixels) or `<= 24x32` chunky `██` mosaic icons with multi-frame flicker-free animation and mood-reactive dialogue.
   - Drop custom sprites for `gemini`, `codex`, and `claude` into `sprites/<agent>/` and press `[R]` to hot-reload. See [`sprites/SPEC.md`](sprites/SPEC.md).
@@ -55,13 +55,13 @@ This creates a Desktop shortcut (`QuotaHUD.lnk`) and wires the official Claude C
 bash ./install-linux.sh
 ```
 
-This links `~/.local/bin/quotahud`, creates `~/.local/share/applications/quotahud.desktop`, and wires the official Claude Code `statusLine` hook. `launch-linux.sh` auto-detects `kitty`, `alacritty`, `foot`, `ghostty`, `wezterm`, `konsole`, `gnome-terminal`, and `xterm` with fixed `86x50` borderless flags.
+This links `~/.local/bin/quotahud`, creates `~/.local/share/applications/quotahud.desktop`, and wires the official Claude Code `statusLine` hook. `launch-linux.sh` auto-detects `kitty`, `alacritty`, `foot`, `ghostty`, `wezterm`, `konsole`, `gnome-terminal`, and `xterm` with fixed `86x54` borderless flags.
 
 For tiling WMs such as Hyprland:
 
 ```ini
 windowrulev2 = float, title:^(QuotaHUD)$
-windowrulev2 = size 720 880, title:^(QuotaHUD)$
+windowrulev2 = size 720 960, title:^(QuotaHUD)$
 ```
 
 ## Tests

@@ -18,7 +18,7 @@ if (-not $Wt) {
 }
 
 $WindowTarget = if ($Quake) { "_quake" } else { "new" }
-$WtArguments = "-w $WindowTarget --focus --size 86,50 --title `"QuotaHUD`" python `"$QuotaPy`" --tui"
+$WtArguments = "-w $WindowTarget --focus --size 86,54 --title `"QuotaHUD`" python `"$QuotaPy`" --tui"
 
 $WshShell = New-Object -ComObject WScript.Shell
 $Shortcut = $WshShell.CreateShortcut($ShortcutPath)

@@ -1028,8 +1028,10 @@ def render_report(
     sprites: dict[str, sprite_stage.LoadedSprite] | None = None,
     active_agent: str = "gemini",
     frame_index: int = 0,
-) -> str:
-    """Render the full fixed-width ANSI quota HUD string (with optional animation stage)."""
+    graphics_mode: str = "halfblock",
+    pixel_scale: int | None = None,
+) -> tuple[str, str | None, int]:
+    """Render the HUD string plus optional Sixel/Kitty overlay and its 1-based stage start row."""
     now_ts = time.time()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     width = 84
@@ -1095,25 +1097,30 @@ def render_report(
     elif interactive:
         drag_hint = f"   {ANSI_BOLD}[Drag]{ANSI_RESET} Move" if os.name == "nt" else ""
         lines.append(
-            f" {ANSI_BOLD}[R]{ANSI_RESET} Refresh   {ANSI_BOLD}[1-3]{ANSI_RESET} Character{drag_hint}   {ANSI_BOLD}[Q]{ANSI_RESET} Quit"
+            f" {ANSI_BOLD}[R]{ANSI_RESET} Refresh   {ANSI_BOLD}[G]{ANSI_RESET} Graphics   "
+            f"{ANSI_BOLD}[+/-]{ANSI_RESET} Scale{drag_hint}   {ANSI_BOLD}[Q]{ANSI_RESET} Quit"
         )
 
+    graphic_payload: str | None = None
+    stage_start_row = len(lines) + 2  # 1-based row immediately below stage divider
     if sprites is not None:
         lines.append(f"{ANSI_DIM}{'─' * width}{ANSI_RESET}")
+        stage_start_row = len(lines) + 1
         mood, headline, speech, detail = _character_stage_context(active_agent, items, now_ts)
-        lines.extend(
-            sprite_stage.render_stage_lines(
-                active_key=active_agent,
-                sprites=sprites,
-                frame_index=frame_index,
-                mood=mood,
-                headline=headline,
-                speech=speech,
-                detail=detail,
-            )
+        stage_lines, graphic_payload = sprite_stage.render_stage_lines(
+            active_key=active_agent,
+            sprites=sprites,
+            frame_index=frame_index,
+            mood=mood,
+            headline=headline,
+            speech=speech,
+            detail=detail,
+            graphics_mode=graphics_mode,
+            pixel_scale=pixel_scale,
         )
+        lines.extend(stage_lines)
 
-    return "\n".join(lines)
+    return "\n".join(lines), graphic_payload, stage_start_row
 
 
 def _poll_key(timeout: float = 0.25) -> str | None:
@@ -1148,27 +1155,70 @@ def _poll_key(timeout: float = 0.25) -> str | None:
     return sys.stdin.read(1)
 
 
-def run_tui(*, timeout: float = 15.0) -> int:
-    """Run minimal alternate-screen interactive TUI with flicker-free pixel animation stage."""
+def run_tui(*, timeout: float = 15.0, graphics_pref: str = "auto") -> int:
+    """Run minimal alternate-screen interactive TUI with 2s sprite polling and Sixel/Kitty stage."""
     items: list[ProviderQuota] = []
     sprites = sprite_stage.load_all_sprites(SPRITES_DIR)
+    last_dir_sig = sprite_stage.sprites_dir_signature(SPRITES_DIR)
     active_agent = "gemini"
     frame_index = 0
+    detected_mode = sprite_stage.detect_graphics_mode(graphics_pref)
+    graphics_mode = detected_mode
+    native_graphic = detected_mode if detected_mode in ("sixel", "kitty") else "sixel"
+    pixel_scale: int | None = None  # None = auto-fit per frame
+    last_graphic_sig: tuple[Any, ...] | None = None
+    refresh_gen = 0
     win_helper = _WindowsBorderlessHelper(WINDOW_TITLE)
 
-    def _draw(note: str | None = None) -> None:
-        rendered = render_report(
+    def _current_scale() -> int:
+        if pixel_scale is not None:
+            return pixel_scale
+        sp = sprites.get(active_agent)
+        if not sp:
+            return 4
+        _fn, fw, fh, _pos, _tot = sp.frame_info("idle", frame_index)
+        return sprite_stage.default_pixel_scale(fw or sp.width, fh or sp.height)
+
+    def _draw(note: str | None = None, *, force_full: bool = False) -> None:
+        nonlocal last_graphic_sig
+        eff_scale = _current_scale()
+        rendered, graphic_payload, stage_start_row = render_report(
             items,
             status_note=note,
             interactive=True,
             sprites=sprites,
             active_agent=active_agent,
             frame_index=frame_index,
+            graphics_mode=graphics_mode,
+            pixel_scale=eff_scale,
         )
-        # Flicker-free home overwrite: erase-to-EOL per line + erase-to-EOS at bottom.
-        framed = "\n".join(f"{line}\x1b[K" for line in rendered.splitlines())
-        sys.stdout.write(f"\x1b[H{framed}\x1b[J")
+        all_lines = rendered.splitlines()
+
+        sp = sprites.get(active_agent)
+        fname, _fw, _fh, f_pos, _tot = sp.frame_info("idle", frame_index) if sp and sp.has_frames else ("", 0, 0, 0, 0)
+        graphic_sig = (active_agent, fname, f_pos, graphics_mode, eff_scale, refresh_gen, note)
+
+        # When a Sixel/Kitty image is already on screen and unchanged, update only
+        # the upper HUD rows so the image below never flickers on 1-second clock ticks.
+        if (
+            not force_full
+            and graphic_payload is not None
+            and last_graphic_sig == graphic_sig
+            and stage_start_row > 1
+        ):
+            hud_only = "\n".join(f"{line}\x1b[K" for line in all_lines[: stage_start_row - 1])
+            sys.stdout.write(f"\x1b[H{hud_only}")
+            sys.stdout.flush()
+            return
+
+        clear_kitty = "\x1b_Ga=d,d=A,q=2;\x1b\\" if detected_mode == "kitty" else ""
+        framed = "\n".join(f"{line}\x1b[K" for line in all_lines)
+        buf = f"{clear_kitty}\x1b[H{framed}\x1b[J"
+        if graphic_payload is not None:
+            buf += f"\x1b[{stage_start_row + 1};4H{graphic_payload}\x1b[H"
+        sys.stdout.write(buf)
         sys.stdout.flush()
+        last_graphic_sig = graphic_sig
 
     old_termios = None
     if os.name != "nt" and sys.stdin.isatty():
@@ -1184,47 +1234,86 @@ def run_tui(*, timeout: float = 15.0) -> int:
         sys.stdout.flush()
         win_helper.start()
 
-        # Instant startup: show last cached snapshot (if any) without querying CLIs until [R] is pressed.
         items = _load_last_snapshot()
-        _draw()
-        last_frame_at = time.monotonic()
+        _draw(force_full=True)
+        last_clock_at = time.monotonic()
+        last_sprite_poll_at = last_clock_at
 
         while True:
             active_sprite = sprites.get(active_agent)
-            fps = active_sprite.fps if active_sprite and active_sprite.has_frames else 1.0
-            frame_interval = max(0.08, 1.0 / fps)
+            frames = active_sprite.frames_for("idle") if active_sprite else []
+            fps = active_sprite.fps if active_sprite and active_sprite.fps > 0 else sprite_stage.DEFAULT_SLIDESHOW_FPS
+            poll_interval = max(0.08, 1.0 / fps)
 
-            key = _poll_key(min(0.08, frame_interval))
+            key = _poll_key(0.1)
             if key is not None:
                 lower = key.lower()
                 if lower in ("q", "\x1b", "\x03"):
                     break
                 if lower == "r":
-                    _draw("Refreshing quotas...")
+                    _draw("Refreshing quotas...", force_full=True)
                     sprites = sprite_stage.load_all_sprites(SPRITES_DIR)
+                    last_dir_sig = sprite_stage.sprites_dir_signature(SPRITES_DIR)
                     items = fetch_all(timeout=timeout)
-                    _draw()
-                    last_frame_at = time.monotonic()
+                    refresh_gen += 1
+                    _draw(force_full=True)
+                    last_clock_at = time.monotonic()
+                    last_sprite_poll_at = last_clock_at
+                    continue
+                if lower == "g":
+                    graphics_mode = "halfblock" if graphics_mode in ("sixel", "kitty") else native_graphic
+                    _draw(force_full=True)
+                    last_clock_at = time.monotonic()
+                    continue
+                if lower in ("n", " "):
+                    if frames:
+                        frame_index = (frame_index + 1) % len(frames)
+                    _draw(force_full=True)
+                    last_sprite_poll_at = time.monotonic()
+                    continue
+                if key in ("+", "="):
+                    pixel_scale = min(sprite_stage.MAX_PIXEL_SCALE, _current_scale() + 1)
+                    _draw(force_full=True)
+                    continue
+                if key in ("-", "_"):
+                    pixel_scale = max(sprite_stage.MIN_PIXEL_SCALE, _current_scale() - 1)
+                    _draw(force_full=True)
                     continue
                 if lower in ("1", "2", "3"):
                     active_agent = sprite_stage.AGENT_ORDER[int(lower) - 1]
                     frame_index = 0
-                    _draw()
-                    last_frame_at = time.monotonic()
+                    pixel_scale = None
+                    _draw(force_full=True)
+                    last_sprite_poll_at = time.monotonic()
                     continue
                 if key == "\t":
                     idx = (sprite_stage.AGENT_ORDER.index(active_agent) + 1) % len(sprite_stage.AGENT_ORDER)
                     active_agent = sprite_stage.AGENT_ORDER[idx]
                     frame_index = 0
-                    _draw()
-                    last_frame_at = time.monotonic()
+                    pixel_scale = None
+                    _draw(force_full=True)
+                    last_sprite_poll_at = time.monotonic()
                     continue
 
             now_m = time.monotonic()
-            if now_m - last_frame_at >= frame_interval:
-                frame_index += 1
-                _draw()
-                last_frame_at = now_m
+            # Every 2s (or configured sprite interval): hot-poll sprites/ directory & advance image.
+            if now_m - last_sprite_poll_at >= poll_interval:
+                new_dir_sig = sprite_stage.sprites_dir_signature(SPRITES_DIR)
+                dir_changed = new_dir_sig != last_dir_sig
+                if dir_changed:
+                    sprites = sprite_stage.load_all_sprites(SPRITES_DIR)
+                    last_dir_sig = new_dir_sig
+                    refresh_gen += 1
+                    active_sprite = sprites.get(active_agent)
+                    frames = active_sprite.frames_for("idle") if active_sprite else []
+                if len(frames) > 1:
+                    frame_index = (frame_index + 1) % len(frames)
+                _draw(force_full=dir_changed or len(frames) > 1)
+                last_sprite_poll_at = now_m
+                last_clock_at = now_m
+            elif now_m - last_clock_at >= 1.0:
+                _draw(force_full=False)
+                last_clock_at = now_m
     except KeyboardInterrupt:
         pass
     finally:
@@ -1244,19 +1333,26 @@ def main() -> int:
     _enable_windows_ansi()
     parser = argparse.ArgumentParser(description="Check 5h/7d quota usage for agy, codex, and claude.")
     parser.add_argument("--tui", "-i", action="store_true", help="launch interactive single-key TUI")
+    parser.add_argument(
+        "--graphics",
+        choices=("auto", "sixel", "kitty", "halfblock"),
+        default="auto",
+        help="sprite rendering backend (default: auto)",
+    )
     parser.add_argument("--json", action="store_true", dest="as_json", help="print normalized JSON and exit")
     parser.add_argument("--timeout", type=float, default=15.0, help="per-provider probe timeout in seconds")
     args = parser.parse_args()
 
     if args.tui:
-        return run_tui(timeout=args.timeout)
+        return run_tui(timeout=args.timeout, graphics_pref=args.graphics)
 
     items = fetch_all(timeout=args.timeout)
     if args.as_json:
         print(json.dumps([asdict(item) for item in items], indent=2))
         return 0
 
-    print(render_report(items, interactive=False))
+    rendered, _payload, _row = render_report(items, interactive=False)
+    print(rendered)
     return 0
 
 
