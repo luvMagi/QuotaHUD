@@ -10,3 +10,6 @@ Thumbs.db
 
 # Sprite authoring scratch/backup bundles (ignored by the animator loader; see sprites/SPEC.md)
 sprites/*/bk/
+
+# Local-only agent instructions (points at the private ProjectLead vault)
+CLAUDE.md
