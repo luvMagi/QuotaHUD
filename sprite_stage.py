@@ -8,7 +8,7 @@ Each bundle contains:
 - `sprites.json`  (standard Aseprite `json-array` / `json-hash` atlas metadata)
 - `animator.json` (`pixel-animator-v1` independent parallel tracks)
 
-Supported terminal graphics backends (auto-detected, toggleable live with `[G]`):
+Supported terminal graphics backends (auto-detected, overridable at launch with `--graphics`):
 - `sixel`:     Real monitor pixels via Sixel (`P2=0` overwrite-bg for zero flicker)
 - `kitty`:     Lossless 32-bit RGBA via Kitty Graphics Protocol (`\x1b_G...\x1b\\`)
 - `halfblock`: Universal TrueColor Unicode fallback (`▀`/`▄`)

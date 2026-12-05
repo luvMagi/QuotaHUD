@@ -16,7 +16,7 @@ Always displays USED % with a 3-signal aviation-style progress bar:
 """
 from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -506,7 +506,7 @@ def fetch_codex(timeout: float = 15.0) -> list[ProviderQuota]:
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "initialize",
-                    "params": {"clientInfo": {"name": "quotahud", "version": "0.1.0"}},
+                    "params": {"clientInfo": {"name": "quotahud", "version": __version__}},
                 },
                 {"jsonrpc": "2.0", "method": "initialized"},
                 {"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}},

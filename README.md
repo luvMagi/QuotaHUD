@@ -27,7 +27,7 @@ Lightweight, cross-platform (Windows + Linux / Arch) Python TUI & CLI for tracki
 - **Permanent Append-Only JSONL Ledger & Interactive Charts (`<repo>/data/`)**:
   - All runtime caches and permanent history stay strictly inside `<repo>/data/` (gitignored, zero clutter in `~/`).
   - Permanently appends quota % snapshots (`data/quota_snapshots.jsonl`) and deduplicated per-turn token events (`data/token_events.jsonl`) read offline from local CLI session logs (never auto-cleaned, zero network calls).
-  - Press **`[S]`** in TUI for built-in 7-day token/model analytics, or press **`[E]`** (or run `python quotahud.py --report`) to open a self-contained offline HTML SVG chart dashboard (`data/report.html`).
+  - Press **`[S]`** in TUI for built-in 7-day token/model analytics, or run `python quotahud.py --report` to open a self-contained offline HTML SVG chart dashboard (`data/report.html`).
 - **Instant-Open TUI + Borderless Draggable Window**:
   - Opens immediately from the last local snapshot (`<repo>/data/last_snapshot.json`) without querying CLIs until you press **`[R]`**.
   - On Windows (`86x54`), launches a fixed-size borderless Windows Terminal window you can drag from anywhere inside the client area, automatically remembering its last coordinates.
