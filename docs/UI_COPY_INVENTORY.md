@@ -4,7 +4,12 @@ Complete catalog of every user-facing UI element, label, badge, sub-tab, charact
 
 > **Window & Layout Constraints**
 > - Default fixed TUI window: **`86 cols × 54 rows`** (upper HUD width: `84 cols`; lower stage: `32 rows`, split into left portrait `48 cols` + gap + right info panel `33–34 cols`).
-> - **Important for `zh` / `ko` / `ja`**: CJK / Hangul / Kana characters occupy **2 terminal columns** each (`East Asian Width = W/F`), whereas current padding/truncation (`len()`, `{s:<N}`, `s[:N]`) counts Unicode code points. When implementing i18n, add a display-width helper (`unicodedata.east_asian_width`) for alignment, truncation, and speech-bubble wrapping, and respect the **Max Display Cols** budget listed in each table below.
+> - **Important for `zh` / `ko` / `ja`**: CJK / Hangul / Kana characters occupy **2 terminal columns** each (`East Asian Width = W/F`), whereas naive padding/truncation (`len()`, `{s:<N}`, `s[:N]`) counts Unicode code points. The display-width helpers in `i18n.py` (built on `unicodedata.east_asian_width`) handle alignment, truncation and speech-bubble wrapping; respect the **Max Display Cols** budget listed in each table below when adding or retranslating copy.
+
+> [!note] This document was the planning input for the i18n work, not its output
+> It was written before `i18n.py` and `locales/` existed, so the "i18n Key (Suggested)" columns record what the keys were *proposed* to be. Some shipped differently — most visibly the fleet line, renamed to `POOL(N)` with a reworked state vocabulary.
+>
+> **`locales/en.json` is the source of truth for keys and English copy.** Use this inventory for layout budgets, screen structure and character-state intent; verify any key name against `locales/en.json` before relying on it.
 
 ---
 
@@ -15,7 +20,7 @@ QuotaHUD TUI (86 × 54)
 ├── Upper Panel: Live Quota HUD (always visible)
 │   ├── Header & 3-Signal Legend
 │   ├── Per-Provider 5h / 7d Rows (Gemini, Codex, Claude)
-│   ├── Fleet Sustainability Line (`FLEET(N)`)
+│   ├── Pool Sustainability Line (`POOL(N)`)
 │   ├── Recommendation Coach (`>> USE NEXT:`)
 │   └── Primary Action Bar / Transient Status Banner
 └── Lower Panel: 32-Row Interactive Stage (switchable)
@@ -94,20 +99,23 @@ Row format: ` {AGENT:<6} {WIN:<2} [{BAR:20}] {PCT:5.1f}% {STATUS:<13} {RESET:<6}
 | `err.claude.read_fail` | `cache read failed: {err}` | `fetch_claude` |
 | `hud.empty_snapshot` | `No cached quota yet — press [R] to query Gemini / Codex / Claude.` | `render_report` |
 
-### 2.4 Fleet Sustainability & Use-Next Coach
+### 2.4 Pool Sustainability & Use-Next Coach
 
-| i18n Key (Suggested) | Current Text | Max Cols | Meaning |
+Shipped as `POOL(N)`; the `fleet.*` keys proposed in earlier drafts were never used.
+
+| i18n Key | Current Text | Max Cols | Meaning |
 | --- | --- | --- | --- |
-| `fleet.waiting` | `FLEET: waiting for quota data` | 80 | No valid provider windows yet |
-| `fleet.label` | `FLEET({n})` | 10 | Active provider pool count |
-| `fleet.5h.inf` | `{pct}% ∞` | 12 | Combined 5h utilization `<= 85%` (sustainable) |
-| `fleet.5h.cap` | `{pct}% ≈cap` | 12 | Combined 5h utilization `85%..105%` |
-| `fleet.5h.fast` | `{pct}% fast` | 12 | Combined 5h utilization `> 105%` |
-| `fleet.7d.idle` | `0% ∞ (idle!)` | 20 | Combined 7d ratio `<= 0.01` |
-| `fleet.7d.headroom` | `{pct}% ∞ (can {x}x)` | 20 | Combined 7d ratio `<= 0.85` (sustainable + headroom multiplier) |
-| `fleet.7d.optimal` | `{pct}% ∞ (optimal)` | 20 | Combined 7d ratio `0.85..1.05` |
-| `fleet.7d.burnout` | `{pct}% (~{d}d/wk)` | 20 | Combined 7d ratio `> 1.05` (projected days of capacity per week) |
-| `fleet.na` | `n/a` | 6 | No data for this window |
+| `pool.waiting` | `POOL: waiting for quota data` | 80 | No valid provider windows yet |
+| `pool.label` | `POOL({n})` | 10 | Active provider pool count |
+| `pool.5h.ok` | `{pct}% ok` | 12 | Combined 5h utilization `<= 85%` (sustainable) |
+| `pool.5h.cap` | `{pct}% ≈cap` | 12 | Combined 5h utilization `85%..105%` |
+| `pool.5h.fast` | `{pct}% fast` | 12 | Combined 5h utilization `> 105%` |
+| `pool.7d.idle` | `  0% (idle)` | 20 | Combined 7d ratio `<= 0.01` |
+| `pool.7d.room` | `{pct}% ({x}x room)` | 20 | Combined 7d ratio `<= 0.85` (sustainable + headroom multiplier) |
+| `pool.7d.optimal` | `{pct}% (optimal)` | 20 | Combined 7d ratio `0.85..1.05` |
+| `pool.7d.runway` | `{pct}% ({d}d runway)` | 20 | Combined 7d ratio `> 1.05` (projected days of capacity per week) |
+| `pool.next_reset` | `next reset:` | 12 | Earliest staggered reset across pools |
+| `pool.na` | `n/a` | 6 | No data for this window |
 | `fleet.refill` | `refill: {agent} {dur}` | 24 | Earliest staggered 7d reset among active pools |
 | `coach.prefix` | `>> USE NEXT:` | 14 | Recommendation prefix |
 | `coach.all_cap` | `All active agents near cap — pause or wait for next reset` | 68 | All pools `5h >= 85%` or `7d >= 90%` |

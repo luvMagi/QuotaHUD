@@ -368,7 +368,7 @@ def fetch_agy(timeout: float = 15.0) -> list[ProviderQuota]:
     for group in groups:
         short_name = _shorten_agy_group(str(group.get("name") or "AGY"))
         # Skip the third-party (Claude/GPT) pool: its quota is too small to be worth tracking
-        # and it skews the FLEET sustainability numbers.
+        # and it skews the POOL sustainability numbers.
         if short_name == "AGY 3P":
             continue
         by_window: dict[str, WindowQuota] = {}
