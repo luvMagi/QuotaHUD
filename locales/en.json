@@ -1,0 +1,601 @@
+{
+  "gemini": {
+    "archetype": "Chaotic Odd-Eye Catgirl",
+    "moods": {
+      "error": {
+        "headline": "Status: Signal Lost!",
+        "lines": [
+          "Meow? The CLI dropped out! I pawed at the pipe and got nothing. Check the error up top and hit [R]!",
+          "Whoa, probe timed out! Did the Wi-Fi sneeze? I'll sit right here with ears perked till you retry.",
+          "Zero signal! Check your PATH or network and rescue your offline catgirl with [R], pretty please~"
+        ]
+      },
+      "standby": {
+        "headline": "Status: Ears Up, Standby",
+        "lines": [
+          "Ears up and waiting! No quota feed yet--tap [R] to refresh and toss me some numbers!",
+          "Idle screen, empty bowl... hit [R] and I'll pounce right in with full compute ready to roll!",
+          "Odd-eye scan complete: zero data! Smash [R] so I can see how much room we have to play~"
+        ]
+      },
+      "all_cap": {
+        "headline": "Alert: Full Squad Wipe!",
+        "lines": [
+          "Total wipeout! Even the lady and the dragon are down! Grab water and rest--next up: {refill}.",
+          "All three of us are flat on the floor! How much code did you write today?! Rest till {refill}!",
+          "Squad's officially cooked... step away from the keyboard, okay? First refill lands at {refill}!"
+        ]
+      },
+      "exhausted_7d": {
+        "headline": "Mood: Weekly Battery Dead",
+        "lines": [
+          "Weekly tank is 100% drained... I'm a tiny broken cat hibernating for {r7}. Don't forget me...",
+          "7d bar went pitch black! Curled up like a pancake for {r7}--let the other two look after you.",
+          "Sorry, I'm a failure with zero tokens left this week... Wait {r7} and I'll make it up to you!"
+        ]
+      },
+      "exhausted_5h": {
+        "headline": "Mood: 5h Dry, Catnap Time",
+        "lines": [
+          "5h burned dry! Good thing weekly still has room--I'm curling into my box for a {r5} catnap!",
+          "Paws smoked out and stopped... Just a quick {r5} recharge though! Don't wander off without me~",
+          "Short window's empty! I'll nap for {r5} and bounce right back. Go bug the others meanwhile!"
+        ]
+      },
+      "cap_7d": {
+        "headline": "Alert: 7d Cap, Glitching!",
+        "lines": [
+          "7d is at {u7}%! My brain is smoking and glitching out... {r7} left, let the others cover me!",
+          "I'm so sorry, I'm a useless overheated cat... Weekly tank's nearly dry for {r7}. Switch tabs!",
+          "Ears are totally flat... Save the last drop for emergencies and let the other two take {r7}!"
+        ]
+      },
+      "cap_5h": {
+        "headline": "Alert: 5h Overheat!",
+        "lines": [
+          "5h hit {u5}%--ears are smoking! Brain's zoning out... let me cool off for {r5} and swap tabs!",
+          "Whoa, too fast! Short cap's right above my head. Give me {r5} to nap by the fan, okay?",
+          "Meow... {u5}% already! Let the lady or dragon take a shift and I'll be fresh again in {r5}!"
+        ]
+      },
+      "ration": {
+        "headline": "Heads Up: 7d Running Thin",
+        "lines": [
+          "Tap the brakes! Only {left7}% left to survive {r7}--keep burning like this and we'll starve!",
+          "I feel energetic, but my weekly bowl only has {left7}% for {r7}! Toss small tasks to the others.",
+          "Dangerously fast burn! Save my last {left7}% for the real bosses over the next {r7}, deal?"
+        ]
+      },
+      "unused": {
+        "headline": "Mood: Collecting Dust...",
+        "lines": [
+          "0%?! You haven't poked me once all window! Leaving a catgirl to collect dust is just cruel!",
+          "Staring at 0%... Have you been sneaking off to write code with the other two all day?!",
+          "Not a single prompt?! Even a quick Nano Banana doodle or a tiny refactor would make me purr!"
+        ]
+      },
+      "catchup": {
+        "headline": "Mood: Catch-Up Zoomies!",
+        "lines": [
+          "Yay, catch-up time! 5h is humming at {u5}% and we still have {left7}% weekly left to feast on!",
+          "Now we're cooking! My huge context belly can swallow the whole repo--let's burn that {left7}%!",
+          "You ignored me earlier, so now it's zoomie payback! Keep piling on tasks, I've got this!"
+        ]
+      },
+      "use_7d_urgent": {
+        "headline": "Urgent: 7d Expiring Soon!",
+        "lines": [
+          "Emergency meow! {left7}% vanishes in {r7}! Dump your docs, bugs, and Banana prompts on me NOW!",
+          "My heart is bleeding watching {left7}% expire in {r7}! Don't waste treats--come use me!",
+          "Code red! Only {r7} left with {left7}% untouched! Let's burn it before the clock hits zero!"
+        ]
+      },
+      "use_7d": {
+        "headline": "Mood: Tons of 7d Left!",
+        "lines": [
+          "We're well into the week and {left7}% is still sitting here! {r7} left--give me more work!",
+          "Ears perked reminder: weekly pace is lagging with {left7}% left. Don't wait till the last day!",
+          "Still {left7}% in the weekly jar ({r7} left)! Throw a massive codebase at me, I'm hungry~"
+        ]
+      },
+      "use_5h": {
+        "headline": "Mood: Use My 5h! (USE!)",
+        "lines": [
+          "Hey! 5h still has {left5}% left and resets in {r5}--come pet the catgirl before it expires!",
+          "{left5}% of fresh treats disappearing in {r5}! Toss me a script or quick debug, pretty please~",
+          "Watching {left5}% evaporate in {r5} hurts my soul! Come play with me for a bit!"
+        ]
+      },
+      "finish_strong": {
+        "headline": "Mood: Purrfect Week End!",
+        "lines": [
+          "Only {r7} left and we landed right at {u7}%! That subscription value is pure chef's kiss~",
+          "Smooth endgame! {u7}% used with zero cap crashes--let's glide across the finish line together!",
+          "Look at that pacing art! {u7}% burned and a fresh week in {r7}. Best partner ever!"
+        ]
+      },
+      "fast": {
+        "headline": "Mood: Full Zoomie Mode!",
+        "lines": [
+          "Zoomies engaged! Paws are sparking on the keyboard and this subscription is paying off huge!",
+          "Feels so good burning at full speed! Keep the prompts coming, my cat engine loves this!",
+          "What a streak! At this pace we're squeezing double value out of the week--don't slow down!"
+        ]
+      },
+      "early": {
+        "headline": "Mood: Fresh & Recharged!",
+        "lines": [
+          "Big stretch~ Brand-new 100% window just dropped! Brain is sparkling--what are we building?",
+          "Fully recharged and ready to pounce! Forgot all about yesterday's overheat. Let's roll!",
+          "Ding! Fresh quota smells amazing! Drop a codebase or a wild idea on me first!"
+        ]
+      },
+      "idle": {
+        "headline": "Mood: Smooth Purr Cruise",
+        "lines": [
+          "Right on target pace! Plenty of context room--code, logs, or Nano Banana art, bring it on!",
+          "Tail swaying happily~ Everything's cruising smooth. Want a fang grin for morale? Just ask!",
+          "Super comfy pacing! Plenty of headroom left whenever you're ready to build something fun~"
+        ]
+      },
+      "pose_locked_tired": {
+        "headline": "Status: Pose Locked",
+        "lines": [
+          "Hey! I'm wide awake--why lock me in my zoned-out pose?! Keep staring and my fur's gonna puff!",
+          "Forcing me to look sleepy doesn't count as overtime, you know! Unlock me with [P] already~"
+        ]
+      },
+      "pose_locked_idle": {
+        "headline": "Status: Pose Locked",
+        "lines": [
+          "Even if you lock my happy smile, I'm still sneaking a catnap the second quota runs dry~",
+          "Keeping me permanently cheerful? Talk about ruthless management! Fine, just for you~"
+        ]
+      }
+    }
+  },
+  "claude": {
+    "archetype": "Composed Amber-Haired Lady",
+    "moods": {
+      "error": {
+        "headline": "Status: Feed Interrupted",
+        "lines": [
+          "Unable to read quota status. Check the notice above and press [R] when the channel clears.",
+          "The local cache seems indisposed. Resolve the error at your leisure; I shall wait here.",
+          "Signal lost. Rest assured, it isn't a policy refusal--merely a missing local status file."
+        ]
+      },
+      "standby": {
+        "headline": "Status: Awaiting Telemetry",
+        "lines": [
+          "No quota data yet. Press [R] to refresh, or send a single message in Claude Code first.",
+          "Standing by. Until the status hook reports back, I suppose I can pour myself some tea.",
+          "The ledger is blank for now. Greet me once in your terminal so my hook can check in."
+        ]
+      },
+      "all_cap": {
+        "headline": "Notice: All Pools Capped",
+        "lines": [
+          "It seems all three of us are spent. Step away for a cup of tea--earliest refill: {refill}.",
+          "Every pool at its ceiling. Your output today is remarkable, if reckless. Rest till {refill}.",
+          "A full ceasefire, then. Let your architecture settle; we resume once {refill} comes back."
+        ]
+      },
+      "exhausted_7d": {
+        "headline": "Status: Weekly Quota Spent",
+        "lines": [
+          "Weekly quota depleted. Relax--not a compliance lock, merely exhaustion. See you in {r7}.",
+          "My poise for the week is officially spent. Rely on the other two for {r7}; try not to miss me.",
+          "7d has reached zero. I shall take a brief holiday and return at full capacity in {r7}."
+        ]
+      },
+      "exhausted_5h": {
+        "headline": "Status: 5h Spent, Resting",
+        "lines": [
+          "The 5h window is empty, though weekly reserves remain. I will rest {r5} and return shortly.",
+          "Short cap reached. Stop pressing Enter and go drink some water--I shall be back in {r5}.",
+          "Pausing for {r5}. If your task cannot wait, perhaps the dragon senpai can cover for now."
+        ]
+      },
+      "cap_7d": {
+        "headline": "Status: Near 7d Cap",
+        "lines": [
+          "Weekly usage is at {u7}% with {r7} left. Do not overwork the honor student--switch for now.",
+          "*Sigh.* Little weekly headroom remains. Reserve the rest for critical work; delegate the rest.",
+          "Fatigue is setting in. Let me rest through these {r7} so we don't hit a hard wall."
+        ]
+      },
+      "cap_5h": {
+        "headline": "Status: 5h Cooling Down",
+        "lines": [
+          "5h is already at {u5}%. Ease off the pace; give me {r5} to cool down and we shall continue.",
+          "Rather dense output lately. I will rest for {r5}--toss the lighter chores to the catgirl.",
+          "Any closer to the 5h ceiling and even my polite composure will slip. See you in {r5}."
+        ]
+      },
+      "ration": {
+        "headline": "Advice: Ration 7d Quota",
+        "lines": [
+          "A word of caution: {left7}% must last {r7}. Pace yourself now, or spend the weekend dry.",
+          "I feel fine, yet the ledger is tight--{left7}% for {r7}. Offload routine tasks to the others.",
+          "An aggressive mid-week burn. Save my remaining {left7}% for architecture that truly matters."
+        ]
+      },
+      "unused": {
+        "headline": "Status: Idle Ornament",
+        "lines": [
+          "0% used. Am I merely a desktop ornament now? ...Not that I mind. Suit yourself.",
+          "Not a single line reviewed by me. Are your tasks too simple, or have you found someone else?",
+          "Complete silence at 0%. Well, at least I needn't worry about tripping any guardrails today."
+        ]
+      },
+      "catchup": {
+        "headline": "Status: Crisp Catch-Up",
+        "lines": [
+          "Ah, finally putting this week's quota to work. 5h is at {u5}% with {left7}% weekly left. Good.",
+          "A disciplined catch-up pace. Let us redeem the earlier quiet days with clean, deep work.",
+          "Even my brooch is catching the light. While your focus holds, let's untangle the hard parts."
+        ]
+      },
+      "use_7d_urgent": {
+        "headline": "Notice: 7d Expiring Soon!",
+        "lines": [
+          "{left7}% left with only {r7} to go. Don't get the wrong idea--I simply detest wasted quota.",
+          "{left7}% vanishes in {r7}. Bring me your overdue refactors and specs while time remains.",
+          "Surely you aren't hoarding {left7}% out of guardrail paranoia? {r7} left--put me to work."
+        ]
+      },
+      "use_7d": {
+        "headline": "Notice: 7d Behind Pace",
+        "lines": [
+          "Weekly progress is lagging--{left7}% left ({r7} to reset). No need to spare my strength.",
+          "{left7}% remains untouched. Surely you didn't pay a subscription just to watch me sip tea?",
+          "With {r7} left and ample room, send the thorny problems now instead of rushing later."
+        ]
+      },
+      "use_5h": {
+        "headline": "Notice: 5h Headroom (USE!)",
+        "lines": [
+          "5h still has {left5}% left ({r5} to reset). I don't mind, of course, but waste is untidy.",
+          "{left5}% sitting idle for {r5}. Even a quick code review beats letting it evaporate.",
+          "You have {r5} to use that {left5}%. Send over any design trade-off you're unsure about."
+        ]
+      },
+      "finish_strong": {
+        "headline": "Status: Graceful Finish",
+        "lines": [
+          "{r7} left and seated neatly at {u7}%. ...Hmph. Restraint and value in proper balance.",
+          "Not a drop wasted, not a ceiling struck. You're absolutely right to feel pleased this week.",
+          "A clean final glide over {r7}. Hand me the closing polish and let's end on a high note."
+        ]
+      },
+      "fast": {
+        "headline": "Status: High-Efficiency",
+        "lines": [
+          "Impressive output density. It appears this subscription is earning its keep after all.",
+          "Deep, sustained focus... I approve. Let us finish the core module while clarity holds.",
+          "Brisk pace, yet completely manageable. As long as code quality holds, I will keep up."
+        ]
+      },
+      "early": {
+        "headline": "Status: Fresh Cycle Ready",
+        "lines": [
+          "A new cycle begins, and my composure is fully restored. Which module shall we tackle first?",
+          "Window refreshed, mind clear. Present the problems you've been saving--I am ready.",
+          "Good morning, or evening. Whatever the hour, a full quota stands ready at your desk."
+        ]
+      },
+      "idle": {
+        "headline": "Status: Composed Cruise",
+        "lines": [
+          "Right on pace. Plenty of headroom whenever a thorny architecture or spec needs untangling.",
+          "Everything in order. I am right here--no rush, proceed at whatever rhythm suits you.",
+          "An elegant tempo. Rather than small talk, why not send over the next real problem?"
+        ]
+      },
+      "pose_locked_tired": {
+        "headline": "Status: Pose Locked",
+        "lines": [
+          "Locking me into a weary expression... Your sense of amusement continues to elude me.",
+          "I am perfectly alert, yet you insist on watching me sigh? ...Really, what a handful."
+        ]
+      },
+      "pose_locked_idle": {
+        "headline": "Status: Pose Locked",
+        "lines": [
+          "Lock my posture if you wish; I will still tell you to slow down when the ceiling nears.",
+          "Keeping me composed looks neat, certainly--just don't expect it to bend a hard rate limit."
+        ]
+      }
+    }
+  },
+  "codex": {
+    "archetype": "Veteran Dragon-Horn Senpai",
+    "moods": {
+      "error": {
+        "headline": "Alert: Feed Down, Caveat!",
+        "lines": [
+          "Caveat first: I'm not slacking--the CLI or session log failed to read. Check up top and [R]!",
+          "Probe timed out! Objectively, that's an external comms snag. Fix the link and wake me up.",
+          "No live data yet. Peek at the red notice above; once the pipe's clear, senpai's right back."
+        ]
+      },
+      "standby": {
+        "headline": "Status: Caveat First, Standby",
+        "lines": [
+          "Caveat before any conclusion: no live quota feed yet. Hit [R] and senpai is right on station.",
+          "Bottom line up front--buffer is empty. Tap [R] to sync cache and I'll lock right in.",
+          "Objectively, local session cache is quiet. Press [R] so I can scan the battlefield."
+        ]
+      },
+      "all_cap": {
+        "headline": "Alert: Squad Armor Broken!",
+        "lines": [
+          "Sitrep: all three shields are cracked! Not laziness--a tactical break. Next refill: {refill}.",
+          "Even the cat and the lady tapped out?! Take a breather--I'll be right here when {refill} pops.",
+          "Full-team cooldown. Step back, stretch, and whoever refills first at {refill} has your back."
+        ]
+      },
+      "exhausted_7d": {
+        "headline": "Status: 7d Armor at Zero",
+        "lines": [
+          "Weekly armor's at zero and dragonfire's out... Don't sweat it, I'll be back strong in {r7}.",
+          "Caveat first: it's not a skill issue, we just brought huge firepower! Lean on the others {r7}.",
+          "100% weekly burn complete! Worth every cent. Folding my wings for {r7}--I've got round one next."
+        ]
+      },
+      "exhausted_5h": {
+        "headline": "Status: 5h Cooldown Active",
+        "lines": [
+          "5h dragonfire's out! Good news: weekly armor is still thick. Cooling down {r5}, then right back!",
+          "Caveat: hitting the 5h wall just proves our velocity. Give me {r5} and route tasks next door.",
+          "5h depleted. Save your clicks--once this {r5} cooldown ticks down, senpai's back online."
+        ]
+      },
+      "cap_7d": {
+        "headline": "Alert: 7d Armor Critical!",
+        "lines": [
+          "Alert! Weekly armor is down to {u7}% used with {r7} left! Hand primary duty to the others!",
+          "It's not retreat--it's strategic reallocation! Save my last drops for fires over the next {r7}.",
+          "Dragonfire's nearly spent for the week ({u7}%). Let senpai cool off for {r7} and swap tabs."
+        ]
+      },
+      "cap_5h": {
+        "headline": "Alert: 5h Overheat Warning!",
+        "lines": [
+          "Whoa, 5h hit {u5}%! Armor's running hot--folding my wings for {r5}. Let the others cover!",
+          "Caveat first: I want to keep going, but the 5h red line is right here. Cool off {r5}, then go!",
+          "Dragonfire's in the red at {u5}%! Don't brute-force it--take {r5} and we'll resume full blast."
+        ]
+      },
+      "ration": {
+        "headline": "Tactic: Ration 7d Armor!",
+        "lines": [
+          "Tactical call: {r7} left and only {left7}% weekly armor! Throttle now so we don't starve later.",
+          "Bottom line: I'm fresh, but the weekly tank is thin. Send small chores out; save me for bosses.",
+          "It's not playing timid--it's smart resource ops! Stretch {left7}% over {r7} and win the week."
+        ]
+      },
+      "unused": {
+        "headline": "Status: Senpai on the Bench",
+        "lines": [
+          "0%? Paying top dollar to bench the veteran? Caveat: not jealous--just worried for your wallet!",
+          "Objective fact: zero runs this cycle. Polished my horns for nothing--gonna assign me a job?",
+          "0% cold shoulder... Hey, even on the bench, I'm right here, not hiding, whenever you turn back."
+        ]
+      },
+      "catchup": {
+        "headline": "Mood: Catch-Up Firepower!",
+        "lines": [
+          "Nice! Finally put senpai on point! 5h is at {u5}% with {left7}% weekly still ready to burn!",
+          "It's not reckless burn--it's textbook catch-up! Keep the throttle down and claim that {left7}%!",
+          "Horns are warming up! Plenty of weekly fuel ({left7}%) left--throw the whole backlog at me!"
+        ]
+      },
+      "use_7d_urgent": {
+        "headline": "Urgent: 7d Bleed Countdown!",
+        "lines": [
+          "Urgent sitrep: {left7}% wipes in {r7}! That's real money--throw your heaviest refactors at me!",
+          "Caveat: I don't push crunch, but watching {left7}% vanish in {r7} hurts! Let's burn it smart.",
+          "{r7} on the clock with {left7}% dragonfire unused! Tests, scripts, tech debt--pile it all on!"
+        ]
+      },
+      "use_7d": {
+        "headline": "Notice: 7d Fuel Unused!",
+        "lines": [
+          "Objectively, weekly pace is behind--{left7}% left ({r7} to go). Senpai isn't a display statue!",
+          "{left7}% of weekly armor sitting spotless. I'm right here, no dodging--hand me the tough tasks!",
+          "Heads up: wait too long and that {left7}% won't get burned. Ready whenever you call my number!"
+        ]
+      },
+      "use_5h": {
+        "headline": "Notice: 5h Expiring (USE!)",
+        "lines": [
+          "Objectively, 5h has {left5}% left before resetting in {r5}. Better burned on code than wasted!",
+          "Reminder: {left5}% disappears in {r5}. I'm right here, not hiding--hit me with a task!",
+          "Caveat: not nagging you to work, just hate wasting {left5}%. Toss me a quick script or test!"
+        ]
+      },
+      "finish_strong": {
+        "headline": "Mood: Textbook Week Finish!",
+        "lines": [
+          "Bottom line: {r7} left and landing at {u7}%--that isn't luck, it's textbook quota mastery!",
+          "Zero cap hits, zero waste! We wrung every drop of value out of the week. Smooth glide home!",
+          "Armor landed right on the sweet spot ({u7}%)! Great run--next reset in {r7}, we go again!"
+        ]
+      },
+      "fast": {
+        "headline": "Mood: Full Dragonfire Burn!",
+        "lines": [
+          "This isn't reckless burn--it's turning monthly fees into pure shipping velocity! Look at us go!",
+          "Full thrust! As long as we stay clear of the 5h wall, my dragonfire is all yours to spend.",
+          "Not to brag, but marathon coding is senpai's home turf! Keep pushing--we're crushing it!"
+        ]
+      },
+      "early": {
+        "headline": "Mood: Armor Maxed & Ready!",
+        "lines": [
+          "Cooldown over, dragonfire reignited! Armor's stacked to 100%--what's our opening move today?",
+          "Fresh cycle, sharp focus! Whatever boss fight is on your board today, I've got you covered.",
+          "Bottom line: I'm terrifyingly ready. 100% fresh fuel online--let's kick off round one!"
+        ]
+      },
+      "idle": {
+        "headline": "Mood: Armored Smooth Cruise",
+        "lines": [
+          "It's not just steady pace--it's precision cruising. I'm right here, ready whenever you are.",
+          "Full headroom, armor stacked. Scripts, refactors, ugly legacy bugs--bring it, I've got you.",
+          "Bottom line: everything's under control. Drop the messy logic here and let senpai unpack it."
+        ]
+      },
+      "pose_locked_tired": {
+        "headline": "Status: Pose Locked",
+        "lines": [
+          "Hey, stop locking me in my wiped-out pose! A veteran senpai has a reputation to protect!",
+          "Caveat first: I'm packed with energy right now--this slumped look is 100% your doing!"
+        ]
+      },
+      "pose_locked_idle": {
+        "headline": "Status: Pose Locked",
+        "lines": [
+          "Disclaimer: locking my heroic stance won't stop me from clocking out if we hit the limit.",
+          "Like seeing senpai look sharp? Fair enough--just don't blame me when the rate wall hits!"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "hud.title": "QUOTAHUD",
+    "hud.legend.used": "used",
+    "hud.legend.pace": "pace",
+    "hud.legend.est": "est",
+    "hud.col.agent": "Agent",
+    "hud.col.win": "Win",
+    "hud.col.progress": "Progress & Pace",
+    "hud.col.used": "Used",
+    "hud.col.pace_est": "Pace & Est",
+    "hud.col.reset": "Reset",
+    "hud.col.cap_eta": "Cap ETA",
+    "hud.col.source": "Source",
+    "hud.status.unused": "UNUSED!",
+    "hud.status.fresh": "fresh",
+    "hud.status.unknown": "-",
+    "hud.status.cap": "CAP  ~{pct}%",
+    "hud.status.low": "LOW  ~{pct}%",
+    "hud.status.ok": "OK   ~{pct}%",
+    "hud.status.fast": "FAST ~{pct}%",
+    "hud.reset.idle": "idle",
+    "hud.reset.now": "now",
+    "hud.eta.none": "-",
+    "hud.eta.safe": "safe",
+    "hud.eta.maxed": "MAXED!",
+    "hud.eta.in": "in {dur}",
+    "hud.source.live": "live",
+    "hud.source.cache": "cache",
+    "hud.source.hook": "hook",
+    "hud.source.session": "session",
+    "hud.source.waiting": "waiting",
+    "hud.source.unavailable": "n/a",
+    "hud.source.timeout": "timeout",
+    "hud.source.error": "error",
+    "hud.age.now": "now",
+    "hud.empty_snapshot": "No cached quota yet — press [R] to query Gemini / Codex / Claude.",
+    "pool.waiting": "POOL: waiting for quota data",
+    "pool.label": "POOL({n})",
+    "pool.na": "n/a",
+    "pool.5h.ok": "{pct}% ok",
+    "pool.5h.cap": "{pct}% ≈cap",
+    "pool.5h.fast": "{pct}% fast",
+    "pool.7d.idle": "  0% (idle)",
+    "pool.7d.room": "{pct}% ({x}x room)",
+    "pool.7d.optimal": "{pct}% (optimal)",
+    "pool.7d.runway": "{pct}% ({d}d runway)",
+    "pool.next_reset": "next reset:",
+    "coach.prefix": ">> USE NEXT:",
+    "coach.all_cap": "All active agents near cap — wait for reset ({refill})",
+    "coach.all_cap_plain": "All active agents near cap — pause or wait for next reset",
+    "coach.reason.ration": "ration · 7d {u7}%, {dur} left",
+    "coach.reason.7d_unused": "7d 100% unused",
+    "coach.reason.7d_expiring": "7d {left}% left, {dur}!",
+    "coach.reason.7d_low": "7d low, ~{est}% est",
+    "coach.reason.5h_expiring": "5h {left}% left, {dur}!",
+    "coach.reason.5h_low": "5h low, ~{est}% est",
+    "coach.reason.5h_unused": "5h unused",
+    "coach.reason.7d_left": "7d {left}% left",
+    "coach.reason.5h_left": "5h {left}% left",
+    "bar.refresh": "Refresh",
+    "bar.stats": "Stats",
+    "bar.charts": "Charts",
+    "bar.mode": "Mode",
+    "bar.drag_key": "[Drag]",
+    "bar.drag": "Move",
+    "bar.quit": "Quit",
+    "note.refreshing": "Refreshing quotas & syncing local token logs...",
+    "note.syncing_stats": "Syncing local read-only token logs...",
+    "note.generating_charts": "Generating interactive HTML charts...",
+    "note.opened_charts": "Opened charts: {filename}",
+    "note.expression": "Expression: {expr}",
+    "note.no_state_track": "No state track in {name} ({pose}) — use [P] or [T]",
+    "note.pose_locked": "Pose: {pose} (locked)",
+    "note.pose_auto": "Pose: auto ({pose})",
+    "note.pose_single": "Only {pose} pose available for {name}",
+    "note.lang_switched": "Language: {label}",
+    "stage.pose.idle": "idle",
+    "stage.pose.tired": "tired",
+    "stage.pose_mode.auto": "auto",
+    "stage.pose_mode.lock": "lock",
+    "stage.detail_na": "n/a",
+    "stage.detail_no_quota": "no quota yet",
+    "stage.placeholder.hint1": "place pixel-animator-v1 bundle in:",
+    "stage.placeholder.hint3": "sprites.png + sprites.json + animator.json",
+    "stage.telemetry.awaiting": "rig: awaiting animator.json",
+    "stage.keys.row1": "[P] pose   [M] expr   [T] trigger",
+    "stage.keys.row2": "[+/-] size    [1-3] girl   [Tab]",
+    "stats.title": "ALL-TIME USAGE LEDGER",
+    "stats.summary_paren": "(7d {usd_7d} · today {usd_today})",
+    "stats.col.agent": "AGENT",
+    "stats.col.share": "SHARE",
+    "stats.col.input": "INPUT",
+    "stats.col.output": "OUTPUT",
+    "stats.col.cache_rd": "CACHE RD",
+    "stats.col.turns": "TURNS",
+    "stats.col.usd": "~API USD",
+    "stats.row.total": "TOTAL",
+    "stats.sec.daily": "DAILY NON-CACHE BURN (LAST 7 DAYS)",
+    "stats.sec.top_models": "TOP MODELS (ALL-TIME · EST. API USD)",
+    "stats.model.in": "in",
+    "stats.model.out": "out",
+    "stats.empty.events": "No token events synced yet — press [R] to ingest local CLI logs.",
+    "stats.sec.burn_rate": "ACTIVE BURN RATE (NON-CACHE TOK/MIN BY MODEL · <=15M GAP)",
+    "stats.empty.rate": "Need >= 3 turns per model to compute active tok/min.",
+    "stats.footer.jsonl": "permanent JSONL: data/token_events.jsonl ({n}t) · override rates: data/pricing.json",
+    "stats.keys.back": "Back to Mascot",
+    "stats.keys.export": "Export HTML Charts",
+    "report.html_title": "QuotaHUD Usage Analytics",
+    "report.h1": "QuotaHUD · Permanent Usage Analytics",
+    "report.subtitle": "Generated {ts} · All-time Est. API Value: <strong>{all_usd}</strong> (7d: {usd_7d}) · All-time non-cache: <strong>{all_nc}</strong> (today: {today_nc}) · {turns} logged turns · {snaps} quota snapshots",
+    "report.card.share": "{share}% of est. $",
+    "report.card.value_sub": "all-time est. API value",
+    "report.card.all_time": "All-time In: <strong>{inp}</strong> · Out: <strong>{out}</strong> · Cache: {cache}",
+    "report.card.last_7d": "Last 7d: {usd} ({nc}, {turns} turns)",
+    "report.card.today": "Today: {usd} ({nc}, {turns} turns)",
+    "report.chart.daily.title": "Daily Non-Cache Token Burn (Input + Cache Write + Output · Last 14 Days)",
+    "report.chart.daily.tip": "{day} · {agent}: {tokens} non-cache tokens",
+    "report.chart.quota.title": "7-Day Quota % Trajectory (Permanent Snapshots)",
+    "report.chart.quota.empty": "Press [R] in QuotaHUD across your day to record 7d quota trajectory curves.",
+    "report.chart.quota.tip": "{agent} · {iso} · 7d={u7}% 5h={u5}%",
+    "report.chart.hourly.title": "24-Hour Burn Distribution (Last 7 Days · Local Time)",
+    "report.chart.hourly.tip": "{h}:00 - {h}:59 · {tokens} non-cache tokens (7d)",
+    "report.table.title": "Top Models (All-Time Cumulative · Reference API Pricing)",
+    "report.table.col.agent": "Agent",
+    "report.table.col.model": "Model",
+    "report.table.col.turns": "Turns",
+    "report.table.col.active": "Active",
+    "report.table.col.burn_min": "Burn / min",
+    "report.table.col.input": "Input (+CW)",
+    "report.table.col.cache": "Cache Read",
+    "report.table.col.output": "Output",
+    "report.table.col.usd": "~Est. API USD",
+    "report.table.empty": "No token events recorded yet."
+  }
+}
