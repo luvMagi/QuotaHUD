@@ -1,0 +1,643 @@
+{
+  "frames": [
+    {
+      "filename": "base",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 384,
+        "h": 512
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 384,
+        "h": 512
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 100
+    },
+    {
+      "filename": "ear_a_plus_0",
+      "frame": {
+        "x": 386,
+        "y": 0,
+        "w": 288,
+        "h": 112
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 48,
+        "y": 0,
+        "w": 288,
+        "h": 112
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 75
+    },
+    {
+      "filename": "ear_a_plus_1",
+      "frame": {
+        "x": 676,
+        "y": 0,
+        "w": 288,
+        "h": 112
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 48,
+        "y": 0,
+        "w": 288,
+        "h": 112
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 100
+    },
+    {
+      "filename": "ear_a_plus_2",
+      "frame": {
+        "x": 966,
+        "y": 0,
+        "w": 288,
+        "h": 112
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 48,
+        "y": 0,
+        "w": 288,
+        "h": 112
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 85
+    },
+    {
+      "filename": "ear_a_plus_3",
+      "frame": {
+        "x": 0,
+        "y": 514,
+        "w": 288,
+        "h": 112
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 48,
+        "y": 0,
+        "w": 288,
+        "h": 112
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 80
+    },
+    {
+      "filename": "ear_b1_lag_0",
+      "frame": {
+        "x": 290,
+        "y": 514,
+        "w": 288,
+        "h": 112
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 48,
+        "y": 0,
+        "w": 288,
+        "h": 112
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 70
+    },
+    {
+      "filename": "ear_b1_lag_1",
+      "frame": {
+        "x": 580,
+        "y": 514,
+        "w": 288,
+        "h": 112
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 48,
+        "y": 0,
+        "w": 288,
+        "h": 112
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 80
+    },
+    {
+      "filename": "ear_b1_lag_2",
+      "frame": {
+        "x": 870,
+        "y": 514,
+        "w": 288,
+        "h": 112
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 48,
+        "y": 0,
+        "w": 288,
+        "h": 112
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 85
+    },
+    {
+      "filename": "ear_b1_lag_3",
+      "frame": {
+        "x": 1160,
+        "y": 514,
+        "w": 288,
+        "h": 112
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 48,
+        "y": 0,
+        "w": 288,
+        "h": 112
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 80
+    },
+    {
+      "filename": "ear_b1_lag_4",
+      "frame": {
+        "x": 0,
+        "y": 628,
+        "w": 288,
+        "h": 112
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 48,
+        "y": 0,
+        "w": 288,
+        "h": 112
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 75
+    },
+    {
+      "filename": "blink_soft_0",
+      "frame": {
+        "x": 290,
+        "y": 628,
+        "w": 136,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 124,
+        "y": 184,
+        "w": 136,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 75
+    },
+    {
+      "filename": "blink_soft_1",
+      "frame": {
+        "x": 428,
+        "y": 628,
+        "w": 136,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 124,
+        "y": 184,
+        "w": 136,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 75
+    },
+    {
+      "filename": "blink_soft_2",
+      "frame": {
+        "x": 566,
+        "y": 628,
+        "w": 136,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 124,
+        "y": 184,
+        "w": 136,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 110
+    },
+    {
+      "filename": "blink_soft_3",
+      "frame": {
+        "x": 704,
+        "y": 628,
+        "w": 136,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 124,
+        "y": 184,
+        "w": 136,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 90
+    },
+    {
+      "filename": "blink_happy_0",
+      "frame": {
+        "x": 842,
+        "y": 628,
+        "w": 136,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 124,
+        "y": 184,
+        "w": 136,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 75
+    },
+    {
+      "filename": "blink_happy_1",
+      "frame": {
+        "x": 980,
+        "y": 628,
+        "w": 136,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 124,
+        "y": 184,
+        "w": 136,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 75
+    },
+    {
+      "filename": "blink_happy_2",
+      "frame": {
+        "x": 1118,
+        "y": 628,
+        "w": 136,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 124,
+        "y": 184,
+        "w": 136,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 130
+    },
+    {
+      "filename": "blink_happy_3",
+      "frame": {
+        "x": 1256,
+        "y": 628,
+        "w": 136,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 124,
+        "y": 184,
+        "w": 136,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 90
+    },
+    {
+      "filename": "blink_classic_0",
+      "frame": {
+        "x": 1394,
+        "y": 628,
+        "w": 136,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 124,
+        "y": 184,
+        "w": 136,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 75
+    },
+    {
+      "filename": "blink_classic_1",
+      "frame": {
+        "x": 0,
+        "y": 742,
+        "w": 136,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 124,
+        "y": 184,
+        "w": 136,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 75
+    },
+    {
+      "filename": "blink_classic_2",
+      "frame": {
+        "x": 138,
+        "y": 742,
+        "w": 136,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 124,
+        "y": 184,
+        "w": 136,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 110
+    },
+    {
+      "filename": "blink_classic_3",
+      "frame": {
+        "x": 276,
+        "y": 742,
+        "w": 136,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 124,
+        "y": 184,
+        "w": 136,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 90
+    },
+    {
+      "filename": "mouth_m4_fang_0",
+      "frame": {
+        "x": 414,
+        "y": 742,
+        "w": 80,
+        "h": 44
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 152,
+        "y": 232,
+        "w": 80,
+        "h": 44
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 100
+    },
+    {
+      "filename": "mouth_m3_open_0",
+      "frame": {
+        "x": 496,
+        "y": 742,
+        "w": 80,
+        "h": 44
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 152,
+        "y": 232,
+        "w": 80,
+        "h": 44
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 100
+    },
+    {
+      "filename": "mouth_c010_soft_0",
+      "frame": {
+        "x": 578,
+        "y": 742,
+        "w": 80,
+        "h": 44
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 152,
+        "y": 232,
+        "w": 80,
+        "h": 44
+      },
+      "sourceSize": {
+        "w": 384,
+        "h": 512
+      },
+      "duration": 100
+    }
+  ],
+  "meta": {
+    "app": "luvmagi-PixelAssetWorkshop",
+    "version": "0.1.0",
+    "image": "sprites.png",
+    "format": "RGBA8888",
+    "size": {
+      "w": 1530,
+      "h": 786
+    },
+    "scale": "1",
+    "frameTags": [
+      {
+        "name": "base",
+        "from": 0,
+        "to": 0,
+        "direction": "forward"
+      },
+      {
+        "name": "ear_a_plus",
+        "from": 1,
+        "to": 4,
+        "direction": "forward"
+      },
+      {
+        "name": "ear_b1_lag",
+        "from": 5,
+        "to": 9,
+        "direction": "forward"
+      },
+      {
+        "name": "blink_soft",
+        "from": 10,
+        "to": 13,
+        "direction": "forward"
+      },
+      {
+        "name": "blink_happy",
+        "from": 14,
+        "to": 17,
+        "direction": "forward"
+      },
+      {
+        "name": "blink_classic",
+        "from": 18,
+        "to": 21,
+        "direction": "forward"
+      },
+      {
+        "name": "mouth_m4_fang",
+        "from": 22,
+        "to": 22,
+        "direction": "forward"
+      },
+      {
+        "name": "mouth_m3_open",
+        "from": 23,
+        "to": 23,
+        "direction": "forward"
+      },
+      {
+        "name": "mouth_c010_soft",
+        "from": 24,
+        "to": 24,
+        "direction": "forward"
+      }
+    ],
+    "layers": [
+      {
+        "name": "base",
+        "opacity": 255,
+        "blendMode": "normal"
+      },
+      {
+        "name": "ears",
+        "opacity": 255,
+        "blendMode": "normal"
+      },
+      {
+        "name": "eyes",
+        "opacity": 255,
+        "blendMode": "normal"
+      },
+      {
+        "name": "mouth",
+        "opacity": 255,
+        "blendMode": "normal"
+      }
+    ]
+  }
+}

@@ -2,7 +2,7 @@
 """Official Claude Code `statusLine` sidecar hook for QuotaHUD.
 
 Reads the official JSON payload Claude Code pipes to `stdin`, atomically caches
-`rate_limits` (`five_hour` and `seven_day`) to `~/.cache/quotahud/claude.json`,
+`rate_limits` (`five_hour` and `seven_day`) to `<script_dir>/data/claude.json`,
 and prints a compact one-line status bar back to Claude Code.
 
 Zero network calls, zero credential reads, zero ban risk.
@@ -17,7 +17,7 @@ import tempfile
 import time
 from typing import Any
 
-CACHE_PATH = Path.home() / ".cache" / "quotahud" / "claude.json"
+CACHE_PATH = Path(__file__).resolve().parent / "data" / "claude.json"
 
 
 def _load_existing() -> dict[str, Any]:

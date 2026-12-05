@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "format": "pixel-animator-v1",
+  "asset_id": "claude-girl-384x512",
+  "state": "idle",
+  "master_revision": "r002",
+  "master_sha256": "abf8ee294ff37f6b52fdfbc04cc4624da0bb1e8d3ae893084376c3328126113b",
+  "atlas": "sprites.json",
+  "base_frame": "base",
+  "tracks": [
+    {
+      "id": "ornament",
+      "z_index": 10,
+      "blend": "replace",
+      "mode": "random",
+      "interval_ms": [
+        4500,
+        12000
+      ],
+      "clips": [
+        {
+          "tag": "sway_silk_10f",
+          "weight": 0.55
+        },
+        {
+          "tag": "sway_fine_8f",
+          "weight": 0.45
+        }
+      ]
+    },
+    {
+      "id": "eyes",
+      "z_index": 20,
+      "blend": "replace",
+      "mode": "random",
+      "interval_ms": [
+        2800,
+        7500
+      ],
+      "repeat_chance": 0.14,
+      "repeat_gap_ms": 140,
+      "clips": [
+        {
+          "tag": "blink_soft",
+          "weight": 0.7
+        },
+        {
+          "tag": "blink_sleek",
+          "weight": 0.3
+        }
+      ]
+    },
+    {
+      "id": "brooch",
+      "z_index": 30,
+      "blend": "replace",
+      "mode": "random",
+      "interval_ms": [
+        7000,
+        18000
+      ],
+      "clips": [
+        {
+          "tag": "glint_sheen",
+          "weight": 0.6
+        },
+        {
+          "tag": "glint_pulse",
+          "weight": 0.4
+        }
+      ]
+    }
+  ]
+}

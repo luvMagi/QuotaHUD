@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "format": "pixel-animator-v1",
+  "asset_id": "gemini-girl-384x512",
+  "master_revision": "r001",
+  "master_sha256": "8dc1c7f51d5e2efb1ff9f5af6764c9f62f5b8423e2ede8372c0ddf5151411be8",
+  "atlas": "sprites.json",
+  "base_frame": "base",
+  "tracks": [
+    {
+      "id": "ears",
+      "z_index": 10,
+      "blend": "replace",
+      "mode": "random",
+      "interval_ms": [
+        2400,
+        5600
+      ],
+      "clips": [
+        {
+          "tag": "ear_a_plus",
+          "weight": 0.65
+        },
+        {
+          "tag": "ear_b1_lag",
+          "weight": 0.35
+        }
+      ]
+    },
+    {
+      "id": "eyes",
+      "z_index": 20,
+      "blend": "replace",
+      "mode": "random",
+      "interval_ms": [
+        1800,
+        4400
+      ],
+      "repeat_chance": 0.22,
+      "repeat_gap_ms": 140,
+      "clips": [
+        {
+          "tag": "blink_soft",
+          "weight": 0.7
+        },
+        {
+          "tag": "blink_happy",
+          "weight": 0.2
+        },
+        {
+          "tag": "blink_classic",
+          "weight": 0.1
+        }
+      ]
+    },
+    {
+      "id": "mouth",
+      "z_index": 30,
+      "blend": "replace",
+      "mode": "state",
+      "default": "idle",
+      "states": {
+        "idle": null,
+        "happy_fang": "mouth_m4_fang",
+        "happy_open": "mouth_m3_open",
+        "soft_smile": "mouth_c010_soft"
+      }
+    }
+  ]
+}
