@@ -1,70 +1,102 @@
-# Sprite Asset Specification for QuotaHUD
+# Character Asset Specification (`pixel-animator-v1` + Aseprite Atlas)
 
-`quotahud.py` decodes PNG files directly using Python's standard library (`struct` + `zlib`,
-zero Pillow or third-party dependencies) and renders them as 24-bit TrueColor half-block
-pixel art (`▀`, 1 terminal cell = 1px wide x 2px tall).
+`QuotaHUD` uses a lightweight pure-Python + Pillow multi-track runtime (`animator.py`: `SpriteAtlas` & `LayeredAnimator`) to drive living pixel-art mascots with independent random animations (`ears`, `eyes`) and event-driven expressions (`mouth`).
 
 ## 1. Directory Layout
 
-Place each agent's assets in its dedicated folder under `sprites/`:
+Place each agent's standard 3-file `pixel-animator-v1` bundle(s) under `sprites/<agent>/`. Multi-state agents organize each pose (`idle/`, `tired/`, ...) in its own subfolder; a legacy single-bundle `sprites/<agent>/animator.json` is still supported as `idle`:
 
 ```text
 sprites/
-├── gemini/      # Heterochromia Catgirl
-│   ├── sprite.json
-│   ├── idle_01.png
-│   └── idle_02.png
-├── codex/       # Dragon-Horn Girl
-└── claude/      # Long-Hair Orange Girl
+├── gemini/              # Heterochromia Catgirl
+│   ├── idle/            # Default state (`ears`, `eyes`, `mouth`)
+│   │   ├── sprites.png
+│   │   ├── sprites.json
+│   │   └── animator.json
+│   └── tired/           # Near-cap state (`tired_motion`)
+│       ├── sprites.png
+│       ├── sprites.json
+│       └── animator.json
+├── codex/               # Dragon-Horn Girl
+└── claude/              # Long-Hair Orange Girl
+    ├── idle/            # Default state (`ornament`, `eyes`, `brooch`)
+    │   ├── sprites.png
+    │   ├── sprites.json
+    │   └── animator.json
+    └── tired/           # Near-cap state (`tired_motion`)
+        ├── sprites.png
+        ├── sprites.json
+        └── animator.json
 ```
 
-Pressing `[R]` in the TUI hot-reloads all sprites without restarting the window.
+Known pose subfolders (`idle`, `tired`, `happy`, `working`, `sleep`) are auto-discovered; backup/scratch subfolders (e.g., `bk/`) are ignored. Pressing **`[R]`** in the TUI hot-reloads all character bundles without restarting the window.
 
-## 2. Image Format Contract (For Your External Pixel-Art Pipeline)
+## 2. Asset & Controller Contract
 
-| Property | Requirement | Notes |
-| --- | --- | --- |
-| **Container** | Standard **8-bit non-interlaced PNG** | Supports RGBA (type 6), RGB (type 2), Indexed PLTE + tRNS (type 3, e.g. Aseprite export), and Grayscale (types 0/4) |
-| **Recommended Size (Anime Portrait ⭐)** | **`48 x 64 px`** (3:4 portrait, even height) | Native 1:1 half-block **`▀` mode** (`48 cols x 32 rows` = **3,072 sharp pixels**, zero rescaling, fits `86x50` window with breathing room) |
-| **Chunky Retro Icon Mode** | **`24 x 32 px`** (or `24 x 24 px`) | Auto-renders in chunky full-block `██` mode (`1px = 2 cols x 1 row`) for bold 8-bit chibi icons |
-| **Transparency** | **Transparent background required** (`alpha < 128`) | Cutout character floats directly on the terminal background with zero white box |
-| **Visual Style Tip** | Quantized hard-edge limited palette (4–5 monochrome body tones + vivid color accents for eyes, hairpin, horns, ribbon; no soft anti-aliased blur) | Keeps `48x64` pixel portraits razor-sharp in dark terminals |
+### `sprites.png` + `sprites.json` (Standard Aseprite Atlas)
 
-## 3. Animation Formats (Pick Either)
+- Strictly follows Aseprite's JSON export format: `frame`, `rotated`, `trimmed`, `spriteSourceSize`, `sourceSize`, `duration`, `meta.frameTags`, `meta.layers`.
+- Recommended native master canvas: **`384 x 512 px`** (`4x` exact multiple of the **`96 x 128`** logical pixel grid) with transparent background (`alpha < 128`) and a clean quantized palette (<= 248 opaque colors for exact lossless Sixel encoding).
+- Local region patches (ears, eyes, mouth) should be trimmed to their exact `spriteSourceSize` bounding boxes to keep atlas size minimal (~35-50 KiB).
 
-### Option A: Frame Sequence PNGs (Recommended, Simplest)
-
-Drop numbered PNGs plus an optional `sprite.json`:
+### `animator.json` (`pixel-animator-v1`)
 
 ```json
 {
-  "name": "Gemini",
-  "archetype": "Heterochromia Catgirl",
-  "fps": 4.0,
-  "states": {
-    "idle": ["idle_01.png", "idle_02.png", "idle_03.png", "idle_04.png"],
-    "use":  ["use_01.png", "use_02.png"],
-    "fast": ["fast_01.png", "fast_02.png"],
-    "cap":  ["cap_01.png", "cap_02.png"]
-  }
+  "schema_version": 1,
+  "format": "pixel-animator-v1",
+  "atlas": "sprites.json",
+  "base_frame": "base",
+  "tracks": [
+    {
+      "id": "ears",
+      "z_index": 10,
+      "blend": "replace",
+      "mode": "random",
+      "interval_ms": [2400, 5600],
+      "clips": [
+        {"tag": "ear_a_plus", "weight": 0.65},
+        {"tag": "ear_b1_lag", "weight": 0.35}
+      ]
+    },
+    {
+      "id": "eyes",
+      "z_index": 20,
+      "blend": "replace",
+      "mode": "random",
+      "interval_ms": [1800, 4400],
+      "repeat_chance": 0.22,
+      "repeat_gap_ms": 140,
+      "clips": [
+        {"tag": "blink_soft", "weight": 0.70},
+        {"tag": "blink_happy", "weight": 0.20},
+        {"tag": "blink_classic", "weight": 0.10}
+      ]
+    },
+    {
+      "id": "mouth",
+      "z_index": 30,
+      "blend": "replace",
+      "mode": "state",
+      "default": "idle",
+      "states": {
+        "idle": null,
+        "happy_fang": "mouth_m4_fang",
+        "happy_open": "mouth_m3_open",
+        "soft_smile": "mouth_c010_soft"
+      }
+    }
+  ]
 }
 ```
 
-- Supported mood state keys (driven automatically by live quota): `idle`, `use`, `fast`, `cap`.
-- Any missing mood key gracefully falls back to `idle`.
-- Even without `sprite.json`, all sorted `*.png` files in `sprites/<agent>/` auto-play as `idle` at `4.0 fps`.
+- **`blend: "replace"`**: Overwrites the patch's exact `spriteSourceSize` rectangle, including newly transparent pixels, guaranteeing zero ghosting when ears fold or expressions switch.
+- **`blend: "over"`**: Alpha-composites floating overlays (e.g., blush, sparkles) on top of lower tracks.
 
-### Option B: Horizontal Sprite Sheet PNG (Aseprite-Friendly)
+## 3. Terminal Rendering & Performance Rules
 
-Export a single horizontal strip (e.g. `192 x 64 px` for 4 frames) with `sprite.json`:
-
-```json
-{
-  "name": "Codex",
-  "archetype": "Dragon-Horn Girl",
-  "sheet": "sheet.png",
-  "frame_width": 48,
-  "frame_height": 64,
-  "fps": 4.0
-}
-```
+- **Scaling**: Strictly `Image.Resampling.NEAREST` using integer multiples of `96x128` (`192x256`, `288x384`, `384x512`) toggled with **`[+]` / `[-]`** — zero mixels.
+- **Sixel (`P2=0`)**: Overwrites the raster rectangle atomically using dark background register `#0` inside synchronized output (`\x1b[?2026h...\x1b[?2026l`) for flicker-free animation.
+- **LRU Frame Cache**: Encoded Sixel / Kitty / Halfblock payloads are cached in an `OrderedDict` (max `128` entries) keyed by `(mode, target_w, target_h, active_pose, *rig.state_signature())`.
+- **Quota-Driven Poses**: When an agent reaches `Near Cap` (`5h >= 85%` or `7d >= 90%`) and has a `tired/` bundle, the stage automatically switches to `tired` (`[tired·auto]`) and returns to `idle` once quota resets.
+- **Interactive Hotkeys**: `[P]` toggles/locks poses (`auto` / `idle` / `tired`), `[M]` cycles `state`-mode expressions (e.g. `mouth`), `[T]` or `[Space]` triggers random tracks on demand, `[R]` reloads bundles and triggers a character-aware refresh reaction.

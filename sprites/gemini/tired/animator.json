@@ -1,0 +1,35 @@
+{
+  "asset_id": "gemini-girl-384x512",
+  "atlas": "sprites.json",
+  "base_frame": "base",
+  "format": "pixel-animator-v1",
+  "master_revision": "r001",
+  "master_sha256": "8dc1c7f51d5e2efb1ff9f5af6764c9f62f5b8423e2ede8372c0ddf5151411be8",
+  "schema_version": 1,
+  "tracks": [
+    {
+      "blend": "replace",
+      "clips": [
+        {
+          "tag": "zoned-out",
+          "weight": 2.0
+        },
+        {
+          "tag": "side-glance",
+          "weight": 1.0
+        },
+        {
+          "tag": "doze",
+          "weight": 2.0
+        }
+      ],
+      "id": "tired_motion",
+      "interval_ms": [
+        2400,
+        4500
+      ],
+      "mode": "random",
+      "z_index": 10
+    }
+  ]
+}

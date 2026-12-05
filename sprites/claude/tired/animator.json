@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "format": "pixel-animator-v1",
+  "asset_id": "claude-girl-384x512",
+  "state": "tired",
+  "master_revision": "r002",
+  "master_sha256": "abf8ee294ff37f6b52fdfbc04cc4624da0bb1e8d3ae893084376c3328126113b",
+  "tired_base_path": "06_animation/tired-motion-003/frames/T2_B_base.png",
+  "tired_base_sha256": "0bbe11afaad0bb156c7ab2b30052ddd8535781f99e0e735b9aea766546adbde0",
+  "atlas": "sprites.json",
+  "base_frame": "base",
+  "tracks": [
+    {
+      "id": "tired_motion",
+      "z_index": 10,
+      "blend": "replace",
+      "mode": "random",
+      "interval_ms": [
+        2600,
+        6200
+      ],
+      "clips": [
+        {
+          "tag": "tired_blink",
+          "weight": 0.34
+        },
+        {
+          "tag": "tired_sigh",
+          "weight": 0.24
+        },
+        {
+          "tag": "tired_doze",
+          "weight": 0.14
+        },
+        {
+          "tag": "tired_glance",
+          "weight": 0.12
+        },
+        {
+          "tag": "sway_fine_8f",
+          "weight": 0.1
+        },
+        {
+          "tag": "sway_silk_10f",
+          "weight": 0.06
+        }
+      ]
+    }
+  ]
+}
