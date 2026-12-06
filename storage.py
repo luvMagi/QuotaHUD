@@ -26,6 +26,9 @@ from typing import Any
 DB_FILENAME = "quotahud.db"
 SCHEMA_VERSION = 1
 MEMORY_TTL_SECS = 60 * 86400  # non-pinned memories expire 60 days after last update
+ACTIVITY_TTL_SECS = 30 * 86400  # the work journal only answers "recently"; no pinning
+ACTIVITY_KINDS = ("progress", "decision", "blocker", "commit")
+ACTIVITY_SOURCES = ("agent", "git-hook", "scan")
 _GIT_CLIMB_LIMIT = 40
 
 _SCHEMA_STATEMENTS: tuple[str, ...] = (
@@ -74,6 +77,21 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
       expires_ts REAL,
       topic TEXT NOT NULL, content TEXT NOT NULL)
     """,
+    """
+    CREATE TABLE IF NOT EXISTS activities(
+      id INTEGER PRIMARY KEY, repo_key TEXT NOT NULL,
+      branch TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '',
+      kind TEXT NOT NULL DEFAULT 'progress'
+        CHECK(kind IN ('progress','decision','blocker','commit')),
+      summary TEXT NOT NULL,
+      ref TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'agent'
+        CHECK(source IN ('agent','git-hook','scan')),
+      created_ts REAL NOT NULL)
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_act_repo_ts ON activities(repo_key, created_ts)",
+    # One row per commit even when the git hook and an on-demand scan both see it.
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_act_commit ON activities(repo_key, ref) WHERE ref != ''",
 )
 
 _FTS_STATEMENTS: tuple[str, ...] = (
@@ -619,6 +637,105 @@ class Storage:
             "ORDER BY pinned DESC, updated_ts DESC LIMIT ?",
             (repo_key, int(limit)),
         ).fetchall()
+        return [dict(r) for r in rows]
+
+    # -------------------------------------------------------------- activities
+
+    def log_activity(
+        self,
+        *,
+        repo_key: str,
+        summary: str,
+        kind: str = "progress",
+        branch: str = "",
+        agent: str = "",
+        ref: str = "",
+        source: str = "agent",
+        now_ts: float | None = None,
+    ) -> int:
+        """Store one work-journal entry; rows older than the 30-day TTL are purged.
+
+        A non-empty ``ref`` (commit hash) deduplicates per repo: logging the
+        same commit twice (git hook + scan) keeps a single row.
+
+        Returns:
+            The new row id, or 0 when the entry was a duplicate commit.
+        """
+        ts = time.time() if now_ts is None else float(now_ts)
+        if kind not in ACTIVITY_KINDS:
+            kind = "progress"
+        if source not in ACTIVITY_SOURCES:
+            source = "agent"
+        conn = self._connect()
+        with conn:
+            conn.execute(
+                "DELETE FROM activities WHERE created_ts < ?",
+                (time.time() - ACTIVITY_TTL_SECS,),
+            )
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO activities(repo_key, branch, agent, kind, summary, "
+                "ref, source, created_ts) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+                (repo_key, branch, agent, kind, summary, ref, source, ts),
+            )
+            if cur.rowcount <= 0:
+                return 0
+            return int(cur.lastrowid or 0)
+
+    def recent_activities(
+        self,
+        *,
+        repo_key: str,
+        limit: int = 10,
+        since_ts: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return a repo's newest journal entries, optionally within a window."""
+        conn = self._connect()
+        if since_ts is None:
+            rows = conn.execute(
+                "SELECT * FROM activities WHERE repo_key = ? "
+                "ORDER BY created_ts DESC LIMIT ?",
+                (repo_key, int(limit)),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM activities WHERE repo_key = ? AND created_ts >= ? "
+                "ORDER BY created_ts DESC LIMIT ?",
+                (repo_key, float(since_ts), int(limit)),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def activity_repos(self, *, since_ts: float) -> list[dict[str, Any]]:
+        """Return repos with journal activity since the timestamp, newest first."""
+        rows = self._connect().execute(
+            "SELECT repo_key, MAX(created_ts) AS last_ts, COUNT(*) AS entries "
+            "FROM activities WHERE created_ts >= ? "
+            "GROUP BY repo_key ORDER BY last_ts DESC",
+            (float(since_ts),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def blocker_activities(self, *, since_ts: float) -> list[dict[str, Any]]:
+        """Return `kind = blocker` journal entries since the timestamp, newest first."""
+        rows = self._connect().execute(
+            "SELECT * FROM activities WHERE kind = 'blocker' AND created_ts >= ? "
+            "ORDER BY created_ts DESC",
+            (float(since_ts),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def open_handoffs(self, *, repo_key: str | None = None) -> list[dict[str, Any]]:
+        """List open handoffs without claiming them (read-only overview face)."""
+        conn = self._connect()
+        if repo_key is None:
+            rows = conn.execute(
+                "SELECT * FROM handoffs WHERE status = 'open' ORDER BY created_ts DESC"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM handoffs WHERE status = 'open' AND repo_key = ? "
+                "ORDER BY created_ts DESC",
+                (repo_key,),
+            ).fetchall()
         return [dict(r) for r in rows]
 
     def purge_expired_memories(self, *, now_ts: float | None = None) -> int:

@@ -238,5 +238,91 @@ class WalConcurrencyTests(unittest.TestCase):
             self.assertEqual(len(events), 201)
 
 
+class ActivityJournalTests(unittest.TestCase):
+    def test_log_and_recent_with_window(self) -> None:
+        import time
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = storage.Storage(tmp)
+            try:
+                now = time.time()
+                store.log_activity(repo_key="k", summary="old", now_ts=now - 10 * 86400)
+                store.log_activity(repo_key="k", summary="new", kind="decision", now_ts=now)
+                store.log_activity(repo_key="other", summary="elsewhere", now_ts=now)
+
+                rows = store.recent_activities(repo_key="k", limit=10)
+                self.assertEqual([r["summary"] for r in rows], ["new", "old"])
+                windowed = store.recent_activities(repo_key="k", limit=10, since_ts=now - 86400)
+                self.assertEqual([r["summary"] for r in windowed], ["new"])
+            finally:
+                store.close()
+
+    def test_ttl_purges_entries_older_than_30_days(self) -> None:
+        import time
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = storage.Storage(tmp)
+            try:
+                now = time.time()
+                store.log_activity(repo_key="k", summary="stale", now_ts=now - 31 * 86400)
+                store.log_activity(repo_key="k", summary="fresh", now_ts=now)  # write triggers purge
+                rows = store.recent_activities(repo_key="k", limit=10)
+                self.assertEqual([r["summary"] for r in rows], ["fresh"])
+            finally:
+                store.close()
+
+    def test_commit_ref_deduplicates_per_repo(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = storage.Storage(tmp)
+            try:
+                first = store.log_activity(
+                    repo_key="k", summary="feat: x", kind="commit", ref="abc123", source="git-hook"
+                )
+                dup = store.log_activity(
+                    repo_key="k", summary="feat: x", kind="commit", ref="abc123", source="scan"
+                )
+                other_repo = store.log_activity(
+                    repo_key="k2", summary="feat: x", kind="commit", ref="abc123", source="git-hook"
+                )
+                self.assertGreater(first, 0)
+                self.assertEqual(dup, 0)
+                self.assertGreater(other_repo, 0)
+                # Empty refs (agent entries) must never collide with each other.
+                self.assertGreater(store.log_activity(repo_key="k", summary="a"), 0)
+                self.assertGreater(store.log_activity(repo_key="k", summary="b"), 0)
+            finally:
+                store.close()
+
+    def test_activity_repos_groups_and_sorts(self) -> None:
+        import time
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = storage.Storage(tmp)
+            try:
+                now = time.time()
+                store.log_activity(repo_key="a", summary="1", now_ts=now - 300)
+                store.log_activity(repo_key="a", summary="2", now_ts=now - 200)
+                store.log_activity(repo_key="b", summary="3", now_ts=now - 100)
+                rows = store.activity_repos(since_ts=now - 86400)
+                self.assertEqual([r["repo_key"] for r in rows], ["b", "a"])
+                self.assertEqual(rows[1]["entries"], 2)
+            finally:
+                store.close()
+
+    def test_open_handoffs_listing_is_read_only(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = storage.Storage(tmp)
+            try:
+                store.save_handoff(repo_key="a", branch="main", goal="g1")
+                store.save_handoff(repo_key="b", branch="main", goal="g2")
+                listed = store.open_handoffs()
+                self.assertEqual({h["repo_key"] for h in listed}, {"a", "b"})
+                self.assertEqual(len(store.open_handoffs(repo_key="a")), 1)
+                # Listing kept them open and claimable.
+                self.assertIsNotNone(store.claim_handoff(repo_key="a", branch="main"))
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()

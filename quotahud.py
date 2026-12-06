@@ -16,7 +16,7 @@ Always displays USED % with a 3-signal aviation-style progress bar:
 """
 from __future__ import annotations
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -2514,10 +2514,21 @@ def main() -> int:
     parser.add_argument("--no-open", action="store_true", help="with --report, generate HTML without opening browser")
     parser.add_argument("--sync-tokens", action="store_true", help="sync local CLI token logs into the unified database and exit")
     parser.add_argument("--json", action="store_true", dest="as_json", help="print normalized JSON and exit")
-    parser.add_argument("--mcp", action="store_true", help="run as an MCP stdio server (quota status, handoffs, hot memories)")
+    parser.add_argument("--mcp", action="store_true", help="run as an MCP stdio server (quota status, handoffs, hot memories, work journal)")
+    parser.add_argument(
+        "--install-git-hook", metavar="REPO",
+        help="install the post-commit activity journal hook into a git repository and exit",
+    )
     parser.add_argument("--timeout", type=float, default=15.0, help="per-provider probe timeout in seconds")
     parser.add_argument("--version", action="version", version=f"QuotaHUD {__version__}")
     args = parser.parse_args()
+
+    if args.install_git_hook:
+        import git_hook_logger  # noqa: PLC0415 (lazy: avoid import cost on every HUD start)
+
+        result = git_hook_logger.install_hook(args.install_git_hook)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result.get("ok") else 1
 
     if args.mcp:
         import mcp_server  # noqa: PLC0415 (lazy: avoid import cost on every HUD start)
