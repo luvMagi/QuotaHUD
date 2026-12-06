@@ -2,6 +2,8 @@
 
 Lightweight, cross-platform (Windows + Linux / Arch) Python TUI & CLI for tracking **5-hour** and **7-day** subscription quota pacing and permanent token history across **Gemini (`agy`)**, **Codex (`codex`)**, and **Claude (`claude`)** — with a live multi-track pixel-art mascot stage (`pixel-animator-v1` + Aseprite Atlas).
 
+![QuotaHUD main TUI](docs/assets/promo-tui-main.png)
+
 ![QuotaHUD showcase](docs/assets/promo-8slot-showcase-compact.gif)
 
 ## Features
