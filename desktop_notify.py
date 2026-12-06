@@ -15,13 +15,18 @@ something failed and needs a human. Regenerate the chimes with
 """
 from __future__ import annotations
 
+import array
+import io
+import json
 import os
 import shutil
 import subprocess
 import sys
+import wave
 from pathlib import Path
 
 SOUND_KINDS = ("info", "warning", "error")
+DEFAULT_VOLUME = 100
 
 _SOUNDS_DIR = Path(__file__).resolve().parent / "sounds"
 
@@ -100,16 +105,75 @@ def _bundled_wav(kind: str) -> Path:
     return _SOUNDS_DIR / f"{kind}.wav"
 
 
-def play_sound(kind: str = "info", *, encoding: str = "utf-8") -> dict[str, object]:
+def load_sound_volume(data_dir: str | Path, kind: str, *, encoding: str = "utf-8") -> int:
+    """Read the user's chime volume for a kind from ``data/settings.json``.
+
+    The ``sound_volume`` key may be a single number applied to every kind, or
+    a per-kind object such as ``{"info": 60, "warning": 100, "error": 100}``.
+    There is deliberately no UI for this yet; the user edits the file.
+
+    Args:
+        data_dir: The QuotaHUD ``data/`` directory holding ``settings.json``.
+        kind: One of ``SOUND_KINDS``.
+        encoding: Encoding used to read the settings file.
+
+    Returns:
+        A volume in 0..100; anything missing or unreadable yields 100.
+    """
+    settings_path = Path(data_dir) / "settings.json"
+    try:
+        raw = json.loads(settings_path.read_text(encoding=encoding))
+    except (OSError, json.JSONDecodeError):
+        return DEFAULT_VOLUME
+    value = raw.get("sound_volume") if isinstance(raw, dict) else None
+    if isinstance(value, dict):
+        value = value.get(kind, DEFAULT_VOLUME)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return DEFAULT_VOLUME
+    return max(0, min(100, int(value)))
+
+
+def _scaled_wav_bytes(path: Path, volume: int) -> bytes | None:
+    """Return the WAV's bytes with 16-bit PCM samples scaled to ``volume``/100.
+
+    Returns None when the file is not plain 16-bit PCM (play it unscaled then).
+    """
+    with wave.open(str(path), "rb") as src:
+        if src.getsampwidth() != 2 or src.getcomptype() != "NONE":
+            return None
+        params = src.getparams()
+        frames = src.readframes(src.getnframes())
+    samples = array.array("h")
+    samples.frombytes(frames)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    factor = volume / 100.0
+    scaled = array.array("h", (int(s * factor) for s in samples))
+    if sys.byteorder == "big":
+        scaled.byteswap()
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as dst:
+        dst.setparams(params)
+        dst.writeframes(scaled.tobytes())
+    return buffer.getvalue()
+
+
+def play_sound(
+    kind: str = "info",
+    *,
+    volume: int = DEFAULT_VOLUME,
+    encoding: str = "utf-8",
+) -> dict[str, object]:
     """Play a short attention chime.
 
     Prefers the bundled QuotaHUD chime for the kind so the sound is never
     confused with OS system sounds; falls back to system beeps/sounds only
-    when the bundled file is missing.
+    when the bundled file is missing (the beep fallback ignores ``volume``).
 
     Args:
         kind: ``info`` (task done / FYI), ``warning`` (user must choose),
             or ``error`` (failure needs a human).
+        volume: 0..100; 0 skips playback entirely.
         encoding: Encoding for Linux backend subprocess streams.
 
     Returns:
@@ -117,6 +181,9 @@ def play_sound(kind: str = "info", *, encoding: str = "utf-8") -> dict[str, obje
     """
     if kind not in SOUND_KINDS:
         kind = "info"
+    volume = max(0, min(100, int(volume)))
+    if volume == 0:
+        return {"ok": True, "backend": "muted", "error": None}
     wav = _bundled_wav(kind)
 
     if sys.platform == "win32":
@@ -124,11 +191,26 @@ def play_sound(kind: str = "info", *, encoding: str = "utf-8") -> dict[str, obje
 
         if wav.is_file():
             try:
-                winsound.PlaySound(
-                    str(wav),
-                    winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
-                )
-            except RuntimeError as exc:
+                if volume >= 100:
+                    winsound.PlaySound(
+                        str(wav),
+                        winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
+                    )
+                else:
+                    scaled = _scaled_wav_bytes(wav, volume)
+                    if scaled is None:
+                        winsound.PlaySound(
+                            str(wav),
+                            winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
+                        )
+                    else:
+                        # SND_MEMORY cannot combine with SND_ASYNC (winsound
+                        # rejects it); the chimes are <1s, blocking is fine.
+                        winsound.PlaySound(
+                            scaled,
+                            winsound.SND_MEMORY | winsound.SND_NODEFAULT,
+                        )
+            except (RuntimeError, OSError, wave.Error) as exc:
                 return {"ok": False, "backend": "winsound-wav", "error": str(exc)}
             return {"ok": True, "backend": "winsound-wav", "error": None}
 
@@ -149,11 +231,12 @@ def play_sound(kind: str = "info", *, encoding: str = "utf-8") -> dict[str, obje
         "error": "/usr/share/sounds/freedesktop/stereo/dialog-error.oga",
     }
     if shutil.which("paplay"):
+        pa_volume = int(65536 * volume / 100)  # paplay's linear scale: 65536 = 100%
         for candidate in (str(wav), freedesktop[kind]):
             if not os.path.isfile(candidate):
                 continue
             try:
-                proc = _run(["paplay", candidate], encoding=encoding)
+                proc = _run(["paplay", f"--volume={pa_volume}", candidate], encoding=encoding)
             except (OSError, subprocess.TimeoutExpired) as exc:
                 return {"ok": False, "backend": "paplay", "error": str(exc)}
             if proc.returncode == 0:

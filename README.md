@@ -32,6 +32,7 @@ Lightweight, cross-platform (Windows + Linux / Arch) Python TUI & CLI for tracki
   - A pure-stdlib MCP stdio server mountable in Claude Code / Codex CLI / Gemini CLI: `claude mcp add --scope user quotahud -- python <repo>/quotahud.py --mcp`.
   - 7 tools: `quota_status` (snapshot-first with data age + server-side refresh throttle; Claude intentionally not exposed), `handoff_save` / `handoff_claim` (structured work handoffs between CLIs, stale-open auto-expiry per repo+branch), `memory_save` / `memory_search` (shared FTS hot memories, 60-day TTL unless pinned), `notify` (Windows toast / `notify-send`, optional chime), `play_sound` (bundled chimes, never OS system sounds).
   - Three alert severities shared by `notify` and `play_sound`: `info` = task finished / FYI, `warning` = the user must make a choice, `error` = failure needs a human. Each has its own bundled chime under `sounds/` (regenerate with `python tools/make_sounds.py`).
+  - Chime volume is set in `data/settings.json` (no UI yet, edit the file; re-read on every play, so no server restart): `"sound_volume": 60` for all kinds, or per kind `"sound_volume": {"info": 60, "warning": 100, "error": 100}` (0–100, 0 = mute).
   - The server ships usage guidance via the MCP `initialize` `instructions` field, so any connected CLI (Claude Code / Codex / Gemini) learns the severity semantics without a per-client skill.
 - **Instant-Open TUI + Borderless Draggable Window**:
   - Opens immediately from the last stored snapshot without querying CLIs until you press **`[R]`**.

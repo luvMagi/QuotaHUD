@@ -227,6 +227,15 @@ class McpServer:
         self.refresh_runner = _refresh_snapshot
         self.notifier = desktop_notify.send_notification
         self.sound_player = desktop_notify.play_sound
+        self.volume_loader = desktop_notify.load_sound_volume
+
+    def _chime(self, kind: str) -> dict[str, Any]:
+        """Play the chime for a kind at the user's configured volume.
+
+        The volume is re-read from ``data/settings.json`` on every call, so
+        edits take effect without restarting this long-running server.
+        """
+        return self.sound_player(kind, volume=self.volume_loader(self.data_dir, kind))
 
     # ----------------------------------------------------------------- tools
 
@@ -343,12 +352,12 @@ class McpServer:
         """Show a desktop notification, optionally with the kind's attention chime."""
         result = self.notifier(str(args.get("title") or ""), str(args.get("message") or ""))
         if bool(args.get("sound")):
-            result = {**result, "sound": self.sound_player(str(args.get("kind") or "info"))}
+            result = {**result, "sound": self._chime(str(args.get("kind") or "info"))}
         return result
 
     def tool_play_sound(self, args: dict[str, Any]) -> dict[str, Any]:
         """Play a short attention sound."""
-        return self.sound_player(str(args.get("kind") or "info"))
+        return self._chime(str(args.get("kind") or "info"))
 
     # -------------------------------------------------------------- dispatch
 

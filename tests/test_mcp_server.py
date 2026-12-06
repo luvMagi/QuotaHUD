@@ -229,8 +229,8 @@ class NotifyAndSoundToolTests(unittest.TestCase):
             server.notifier = lambda title, message: (
                 sent.append((title, message)) or {"ok": True, "backend": "fake", "error": None}
             )
-            server.sound_player = lambda kind: (
-                played.append(kind) or {"ok": True, "backend": "fake", "error": None}
+            server.sound_player = lambda kind, volume=100: (
+                played.append((kind, volume)) or {"ok": True, "backend": "fake", "error": None}
             )
 
             result = server.tool_notify({"title": "任务完成", "message": "storage 层 51 测试全过"})
@@ -239,25 +239,46 @@ class NotifyAndSoundToolTests(unittest.TestCase):
             self.assertEqual(played, [])  # sound not requested
 
             result = server.tool_notify({"title": "t", "message": "m", "sound": True})
-            self.assertEqual(played, ["info"])
+            self.assertEqual(played, [("info", 100)])
             self.assertTrue(result["sound"]["ok"])
 
             server.tool_notify({"title": "t", "message": "m", "sound": True, "kind": "warning"})
-            self.assertEqual(played, ["info", "warning"])  # kind routes to the chime
+            self.assertEqual(played, [("info", 100), ("warning", 100)])  # kind routes to the chime
 
             server.tool_notify({"title": "t", "message": "m", "kind": "error"})
-            self.assertEqual(played, ["info", "warning"])  # kind without sound stays silent
+            self.assertEqual(len(played), 2)  # kind without sound stays silent
 
     def test_play_sound_normalizes_kind(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             server = mcp_server.McpServer(tmp)
             played: list[str] = []
-            server.sound_player = lambda kind: (
-                played.append(kind) or {"ok": True, "backend": "fake", "error": None}
+            server.sound_player = lambda kind, volume=100: (
+                played.append((kind, volume)) or {"ok": True, "backend": "fake", "error": None}
             )
             server.tool_play_sound({"kind": "error"})
             server.tool_play_sound({})
-            self.assertEqual(played, ["error", "info"])
+            self.assertEqual(played, [("error", 100), ("info", 100)])
+
+    def test_configured_sound_volume_reaches_the_player(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            server = mcp_server.McpServer(tmp)
+            played: list[tuple[str, int]] = []
+            server.sound_player = lambda kind, volume=100: (
+                played.append((kind, volume)) or {"ok": True, "backend": "fake", "error": None}
+            )
+            settings = Path(tmp) / "settings.json"
+
+            settings.write_text(
+                json.dumps({"sound_volume": {"warning": 30, "error": 70}}), encoding="utf-8"
+            )
+            server.tool_play_sound({"kind": "warning"})
+            server.tool_play_sound({"kind": "info"})  # unlisted kind keeps the default
+
+            # The volume is re-read per call: a live edit takes effect immediately.
+            settings.write_text(json.dumps({"sound_volume": 25}), encoding="utf-8")
+            server.tool_play_sound({"kind": "error"})
+
+            self.assertEqual(played, [("warning", 30), ("info", 100), ("error", 25)])
 
     def test_notify_backend_failure_is_a_tool_result_not_a_crash(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
