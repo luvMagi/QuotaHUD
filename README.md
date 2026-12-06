@@ -24,12 +24,15 @@ Lightweight, cross-platform (Windows + Linux / Arch) Python TUI & CLI for tracki
 - **4-Language i18n (`en`, `zh`, `ko`, `ja`)**:
   - Zero-dependency `i18n.py` + `locales/{en,zh,ko,ja}.json` with East Asian display-width alignment (`wcwidth`) and CJK/Korean/Japanese speech-bubble wrapping.
   - Switch live in TUI with **`[L]`** (persisted in `data/settings.json`) or launch with `--lang {auto,en,zh,ko,ja}`.
-- **Permanent Append-Only JSONL Ledger & Interactive Charts (`<repo>/data/`)**:
-  - All runtime caches and permanent history stay strictly inside `<repo>/data/` (gitignored, zero clutter in `~/`).
-  - Permanently appends quota % snapshots (`data/quota_snapshots.jsonl`) and deduplicated per-turn token events (`data/token_events.jsonl`) read offline from local CLI session logs (never auto-cleaned, zero network calls).
+- **Unified Single-File SQLite Ledger & Interactive Charts (`<repo>/data/quotahud.db`)**:
+  - All machine state (quota % snapshot history, deduplicated per-turn token events, instant-open snapshot, handoffs, hot memories) lives in one WAL-mode SQLite file inside `<repo>/data/` (gitignored, zero clutter in `~/`); backing everything up = copying one file.
+  - Token events are read offline from local CLI session logs (never auto-cleaned, zero network calls). Legacy JSONL ledgers from pre-0.1.2 installs are imported once, idempotently, then left on disk as a frozen cold backup.
   - Press **`[S]`** in TUI for built-in 7-day token/model analytics, or run `python quotahud.py --report` to open a self-contained offline HTML SVG chart dashboard (`data/report.html`).
+- **MCP Server for Multi-Agent Coordination (`--mcp`)**:
+  - A pure-stdlib MCP stdio server mountable in Claude Code / Codex CLI / Gemini CLI: `claude mcp add --scope user quotahud -- python <repo>/quotahud.py --mcp`.
+  - 7 tools: `quota_status` (snapshot-first with data age + server-side refresh throttle; Claude intentionally not exposed), `handoff_save` / `handoff_claim` (structured work handoffs between CLIs, stale-open auto-expiry per repo+branch), `memory_save` / `memory_search` (shared FTS hot memories, 60-day TTL unless pinned), `notify` (Windows toast / `notify-send`), `play_sound` (info/warning/error chimes).
 - **Instant-Open TUI + Borderless Draggable Window**:
-  - Opens immediately from the last local snapshot (`<repo>/data/last_snapshot.json`) without querying CLIs until you press **`[R]`**.
+  - Opens immediately from the last stored snapshot without querying CLIs until you press **`[R]`**.
   - On Windows (`86x54`), launches a fixed-size borderless Windows Terminal window you can drag from anywhere inside the client area, automatically remembering its last coordinates.
 - **Living Multi-Track Pixel-Art Mascot Stage (`pixel-animator-v1`)**:
   - Powered by `animator.py` (`SpriteAtlas` + `LayeredAnimator`) loading standard 3-file Aseprite + `pixel-animator-v1` pose bundles (`idle/`, `tired/`, or single-bundle root) under `sprites/<agent>/`.
@@ -49,11 +52,14 @@ python quotahud.py --tui --lang auto
 # Sync local read-only token logs and open interactive HTML chart report
 python quotahud.py --report
 
-# Sync local token logs into data/token_events.jsonl only
+# Sync local token logs into the unified database only
 python quotahud.py --sync-tokens
 
 # Machine-readable JSON output (for Waybar / scripts)
 python quotahud.py --json
+
+# Run as an MCP stdio server (quota status, handoffs, hot memories, notifications)
+python quotahud.py --mcp
 ```
 
 ## Windows Setup
