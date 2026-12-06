@@ -22,6 +22,7 @@ import i18n  # noqa: E402
 import pillow_support  # noqa: E402
 import quotahud  # noqa: E402
 import sprite_stage  # noqa: E402
+import storage  # noqa: E402
 
 
 class PaceAndFleetTests(unittest.TestCase):
@@ -746,7 +747,7 @@ class I18nAndLayoutTests(unittest.TestCase):
         self.assertEqual(i18n.next_language("ko"), "ja")
         self.assertEqual(i18n.next_language("ja"), "en")
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             data_dir = Path(tmp)
             i18n.save_lang(data_dir, "ja")
             self.assertEqual(i18n.load_saved_lang(data_dir), "ja")
@@ -762,11 +763,12 @@ class I18nAndLayoutTests(unittest.TestCase):
             text_ko = report_ko.read_text(encoding="utf-8")
             self.assertIn('<html lang="ko">', text_ko)
             self.assertIn("영구 사용량 분석", text_ko)
+            storage.close_storage(data_dir)  # release the DB file for tmp cleanup on Windows
 
 
 class HistoryLedgerTests(unittest.TestCase):
     def test_sync_deduplicates_all_three_providers_and_generates_html_report(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             data_dir = root / "data"
             claude_dir = root / "claude"
@@ -858,7 +860,7 @@ class HistoryLedgerTests(unittest.TestCase):
             )
             self.assertEqual(second, {"Gemini": 0, "Codex": 0, "Claude": 0})
 
-            events = history_store.load_jsonl(history_store.token_log_path(data_dir))
+            events = storage.get_storage(data_dir).load_token_events()
             self.assertEqual(len(events), 3)
             by_ag = {e["agent"]: e for e in events}
             self.assertEqual(by_ag["Claude"]["output_tokens"], 450)
@@ -878,6 +880,7 @@ class HistoryLedgerTests(unittest.TestCase):
             self.assertGreater(summary["all_by_agent"]["Claude"]["est_usd"], 0.0)
             self.assertGreater(summary["all_by_agent"]["Codex"]["est_usd"], 0.0)
             self.assertGreater(summary["all_by_agent"]["Gemini"]["est_usd"], 0.0)
+            storage.close_storage(data_dir)  # release the DB file for tmp cleanup on Windows
 
     def test_active_minutes_excludes_long_idle_gaps(self) -> None:
         # Burst 1: 3 turns over 2 minutes; 3-hour sleep gap; Burst 2: 2 turns over 1 minute

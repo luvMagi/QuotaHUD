@@ -16,7 +16,7 @@ Always displays USED % with a 3-signal aviation-style progress bar:
 """
 from __future__ import annotations
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +26,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -41,6 +42,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 import history_store  # noqa: E402
 import i18n  # noqa: E402
 import sprite_stage  # noqa: E402
+import storage  # noqa: E402
 
 SPRITES_DIR = _SCRIPT_DIR / "sprites"
 DATA_DIR = _SCRIPT_DIR / "data"
@@ -654,23 +656,41 @@ def fetch_claude() -> list[ProviderQuota]:
 
 def _save_last_snapshot(items: list[ProviderQuota]) -> None:
     """Persist the latest quota snapshot so TUI startup renders instantly without querying."""
+    payload = {"saved_at": time.time(), "items": [asdict(item) for item in items]}
     try:
-        LAST_SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"saved_at": time.time(), "items": [asdict(item) for item in items]}
-        LAST_SNAPSHOT_PATH.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    except OSError:
+        storage.get_storage(DATA_DIR).set_state("last_snapshot", json.dumps(payload))
+    except sqlite3.Error:
         pass
+
+
+def _load_snapshot_payload() -> dict[str, Any] | None:
+    """Load the raw last-snapshot payload from the database (legacy file as read-only fallback)."""
+    try:
+        state = storage.get_storage(DATA_DIR).get_state("last_snapshot")
+        if state is not None:
+            data = json.loads(state[0])
+            if isinstance(data, dict):
+                return data
+    except (sqlite3.Error, json.JSONDecodeError):
+        pass
+    if not LAST_SNAPSHOT_PATH.exists():
+        return None
+    try:
+        data = json.loads(LAST_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
 
 
 def _load_last_snapshot() -> list[ProviderQuota]:
     """Load the last persisted quota snapshot (zero subprocess or network calls)."""
-    if not LAST_SNAPSHOT_PATH.exists():
+    data = _load_snapshot_payload()
+    if data is None:
+        return []
+    raw_items = data.get("items")
+    if not isinstance(raw_items, list):
         return []
     try:
-        data = json.loads(LAST_SNAPSHOT_PATH.read_text(encoding="utf-8"))
-        raw_items = data.get("items") if isinstance(data, dict) else None
-        if not isinstance(raw_items, list):
-            return []
         loaded: list[ProviderQuota] = []
         for entry in raw_items:
             if not isinstance(entry, dict):
@@ -704,7 +724,7 @@ def _load_last_snapshot() -> list[ProviderQuota]:
 
 
 def fetch_all(timeout: float = 15.0) -> list[ProviderQuota]:
-    """Fetch all three providers concurrently, persist snapshot, and sync permanent JSONL ledger."""
+    """Fetch all three providers concurrently, persist snapshot, and sync the unified database."""
     with ThreadPoolExecutor(max_workers=3) as pool:
         f_agy = pool.submit(fetch_agy, timeout)
         f_codex = pool.submit(fetch_codex, timeout)
@@ -2492,11 +2512,17 @@ def main() -> int:
     )
     parser.add_argument("--report", action="store_true", help="sync local read-only token logs and open interactive HTML charts")
     parser.add_argument("--no-open", action="store_true", help="with --report, generate HTML without opening browser")
-    parser.add_argument("--sync-tokens", action="store_true", help="sync local CLI token logs into data/token_events.jsonl and exit")
+    parser.add_argument("--sync-tokens", action="store_true", help="sync local CLI token logs into the unified database and exit")
     parser.add_argument("--json", action="store_true", dest="as_json", help="print normalized JSON and exit")
+    parser.add_argument("--mcp", action="store_true", help="run as an MCP stdio server (quota status, handoffs, hot memories)")
     parser.add_argument("--timeout", type=float, default=15.0, help="per-provider probe timeout in seconds")
     parser.add_argument("--version", action="version", version=f"QuotaHUD {__version__}")
     args = parser.parse_args()
+
+    if args.mcp:
+        import mcp_server  # noqa: PLC0415 (lazy: avoid import cost on every HUD start)
+
+        return mcp_server.serve(DATA_DIR)
 
     resolved_lang = i18n.resolve_language(args.lang, data_dir=DATA_DIR)
 
