@@ -6,7 +6,7 @@ Lightweight, cross-platform (Windows + Linux / Arch) Python TUI & CLI for tracki
 
 ![QuotaHUD showcase](docs/assets/promo-8slot-showcase-compact.gif)
 
-Development is governed by the four-article [Development Constitution](docs/CONSTITUTION.md): security, performance, bounded storage, and never endangering an account.
+Development is governed by the four-article [Development Constitution](docs/CONSTITUTION.md), in precedence order: never endangering an account, security, bounded storage, performance.
 
 ## Features
 
