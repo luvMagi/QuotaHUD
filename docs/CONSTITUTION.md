@@ -111,15 +111,21 @@ Clone and run, on both platforms, with nothing to install.
    no build step, no installer beyond optional convenience scripts
    (`install-windows.ps1` / `install-linux.sh`), no admin rights.
 3. **Everything lives relative to the repo.** State stays in `<repo>/data/`;
-   nothing is scattered into `~/`, the registry, or system directories. The
-   only sanctioned outside touch is explicit, user-invoked, and reversible
-   with one command (e.g. the global `core.hooksPath` installer).
-4. **Never trust platform defaults.** Subprocess and file I/O always pass an
+   nothing is scattered into `~/`, the registry, or system directories.
+4. **The user's configuration is not ours to touch** (owner ruling,
+   2026-12-06). When a feature seems to need a change outside the repo —
+   global git config, shell profiles, another tool's settings — a repo-local
+   or per-target alternative wins even when it is less convenient. A
+   surviving exception must be user-invoked, disclose exactly what changes
+   where, roll back with one command, and be self-diagnosable when stale.
+   Standing consequence: the global `core.hooksPath` installer is opt-in
+   only; the default path is batch per-repo hook installation.
+5. **Never trust platform defaults.** Subprocess and file I/O always pass an
    explicit encoding (host defaults like cp932/cp1252 corrupt silently);
    paths go through `pathlib`; scripts handed to `sh` use POSIX-style paths
    and `\n` line endings; timestamps account for platform quirks (e.g.
    Windows rejecting near-epoch local conversions).
-5. **Portability is tested, not assumed.** Platform-conditional code paths get
+6. **Portability is tested, not assumed.** Platform-conditional code paths get
    live-fire tests on the platform that exercises them, and tests must never
    depend on or mutate machine state outside their temp dirs (e.g. isolate
    git config via `GIT_CONFIG_GLOBAL`).
