@@ -1,6 +1,6 @@
 # QuotaHUD Development Constitution
 
-Every change to this project must honor the four articles below. They are not
+Every change to this project must honor the five articles below. They are not
 aspirations; each one is stated as testable rules, and a change that violates
 any rule needs an explicit, written exception from the project owner before it
 merges. **Articles are ordered by precedence: when two conflict, the earlier
@@ -99,7 +99,33 @@ The HUD must feel instant; background cost must be zero.
 5. **Standard library only.** No dependency may be added for convenience;
    Pillow stays optional and only for the mascot stage.
 
+## Article V — Portability
+
+Clone and run, on both platforms, with nothing to install.
+
+1. **Windows and Linux (Arch) are both first-class.** Every feature ships with
+   backends for both, or degrades gracefully on the one that lacks it
+   (structured `{ok, backend, error}` results — never a crash, never a
+   platform-specific import at module top level).
+2. **Deployment is `git clone` + a system Python.** No virtualenv requirement,
+   no build step, no installer beyond optional convenience scripts
+   (`install-windows.ps1` / `install-linux.sh`), no admin rights.
+3. **Everything lives relative to the repo.** State stays in `<repo>/data/`;
+   nothing is scattered into `~/`, the registry, or system directories. The
+   only sanctioned outside touch is explicit, user-invoked, and reversible
+   with one command (e.g. the global `core.hooksPath` installer).
+4. **Never trust platform defaults.** Subprocess and file I/O always pass an
+   explicit encoding (host defaults like cp932/cp1252 corrupt silently);
+   paths go through `pathlib`; scripts handed to `sh` use POSIX-style paths
+   and `\n` line endings; timestamps account for platform quirks (e.g.
+   Windows rejecting near-epoch local conversions).
+5. **Portability is tested, not assumed.** Platform-conditional code paths get
+   live-fire tests on the platform that exercises them, and tests must never
+   depend on or mutate machine state outside their temp dirs (e.g. isolate
+   git config via `GIT_CONFIG_GLOBAL`).
+
 ---
 
-*Established 2026-12-06 by luvmagi. Amendments require the project owner's
-explicit decision, recorded in the project-lead vault.*
+*Established 2026-12-06 by luvmagi; Article V (portability) added later the
+same day. Amendments require the project owner's explicit decision, recorded
+in the project-lead vault.*
