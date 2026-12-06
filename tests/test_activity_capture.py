@@ -108,6 +108,67 @@ class HookInstallerTests(unittest.TestCase):
 
 
 @unittest.skipUnless(GIT, "git is required for these tests")
+class GlobalHooksTests(unittest.TestCase):
+    def test_global_hooks_journal_delegate_and_veto(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            data_dir = base / "data"
+            gitconfig = base / "gitconfig"
+            gitconfig.write_text("", encoding="utf-8")
+            old_cfg = os.environ.get("GIT_CONFIG_GLOBAL")
+            os.environ["GIT_CONFIG_GLOBAL"] = str(gitconfig)  # keep the real global config untouched
+            try:
+                result = git_hook_logger.install_global_hooks(data_dir)
+                self.assertTrue(result["ok"], result)
+                hooks_dir = Path(result["hooks_path"])
+                self.assertIn("post-commit", result["delegated"])
+                post_commit = (hooks_dir / "post-commit").read_text(encoding="utf-8")
+                self.assertIn("git_hook_logger", post_commit)
+                pre_commit = (hooks_dir / "pre-commit").read_text(encoding="utf-8")
+                self.assertNotIn("git_hook_logger", pre_commit)  # only post-commit journals
+                self.assertIn(
+                    hooks_dir.as_posix(), gitconfig.read_text(encoding="utf-8")
+                )
+
+                # A real commit must journal AND still run the repo's own hook.
+                repo = _make_repo(base, "proj", commit=False)
+                own_hook = repo / ".git" / "hooks" / "post-commit"
+                own_hook.parent.mkdir(parents=True, exist_ok=True)
+                own_hook.write_text(
+                    "#!/bin/sh\ntouch own-hook-ran.txt\n", encoding="utf-8", newline="\n"
+                )
+                (repo / "a.txt").write_text("x\n", encoding="utf-8")
+                _git(["add", "."], repo)
+                _git(["commit", "-q", "-m", "global hook fire"], repo)
+                self.assertTrue((repo / "own-hook-ran.txt").exists())  # delegation worked
+                store = storage.get_storage(data_dir)
+                try:
+                    rows = store.recent_activities(
+                        repo_key=storage.normalize_repo_key(repo), limit=5
+                    )
+                    self.assertEqual([r["summary"] for r in rows], ["global hook fire"])
+                    self.assertEqual(rows[0]["source"], "git-hook")
+                finally:
+                    storage.close_storage(data_dir)
+
+                # A repo's blocking hook must keep its veto through the delegate.
+                (repo / ".git" / "hooks" / "pre-commit").write_text(
+                    "#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n"
+                )
+                (repo / "b.txt").write_text("y\n", encoding="utf-8")
+                _git(["add", "."], repo)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    _git(["commit", "-q", "-m", "must be vetoed"], repo)
+            finally:
+                if old_cfg is None:
+                    os.environ.pop("GIT_CONFIG_GLOBAL", None)
+                else:
+                    os.environ["GIT_CONFIG_GLOBAL"] = old_cfg
+
+
+@unittest.skipUnless(GIT, "git is required for these tests")
 class RepoScanTests(unittest.TestCase):
     def test_scan_finds_repos_two_levels_deep(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

@@ -81,6 +81,93 @@ def log_current_commit(
     )
 
 
+# Hook names the global hooks dir delegates to each repo's own `.git/hooks/`.
+# core.hooksPath replaces the per-repo dir entirely, so every common hook type
+# needs a forwarding stub or repos with their own hooks would silently lose them.
+_DELEGATED_HOOKS: tuple[str, ...] = (
+    "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit",
+    "pre-push", "post-checkout", "post-merge", "pre-rebase", "post-rewrite",
+)
+
+
+def _delegate_script(name: str, *, logger_line: str | None) -> str:
+    """Build one global-hooks-dir script: optional journal line, then delegate."""
+    lines = [
+        "#!/bin/sh",
+        f"{HOOK_MARKER} (global hooksPath delegate)",
+    ]
+    if logger_line:
+        lines.append(logger_line)
+    lines += [
+        # --git-dir, not --git-path hooks: the latter resolves through
+        # core.hooksPath and would point the delegate back at itself.
+        f'repo_hook="$(git rev-parse --git-dir)/hooks/{name}"',
+        'if [ -f "$repo_hook" ]; then',
+        '  sh "$repo_hook" "$@"',
+        "  exit $?",  # blocking hooks (pre-commit, pre-push) must keep their veto
+        "fi",
+        "exit 0",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def install_global_hooks(
+    data_dir: str | Path | None = None,
+    *,
+    encoding: str = "utf-8",
+) -> dict[str, object]:
+    """Point git's global `core.hooksPath` at a QuotaHUD-managed delegating hooks dir.
+
+    One command covers every repo on the machine, present and future: the
+    post-commit stub journals the commit, and every stub forwards to the
+    repo's own `.git/hooks/<name>` so per-repo hooks keep working. The dir
+    lives under `data/` (gitignored), so the machine-local paths it embeds
+    never reach the public repo (INV-04).
+
+    Returns:
+        ``{"ok": True, "status": "global-hooks-installed", "hooks_path": str,
+        "delegated": [...]}`` or ``{"ok": False, "error": str}``.
+    """
+    base = _DATA_DIR if data_dir is None else Path(data_dir)
+    hooks_dir = base / "githooks"
+    logger = Path(__file__).resolve()
+    logger_line = (
+        f'"{Path(sys.executable).as_posix()}" "{logger.as_posix()}" '
+        f'"{base.as_posix()}" >/dev/null 2>&1 || true'
+    )
+    try:
+        hooks_dir.mkdir(parents=True, exist_ok=True)
+        for name in _DELEGATED_HOOKS:
+            script = _delegate_script(
+                name, logger_line=logger_line if name == "post-commit" else None
+            )
+            path = hooks_dir / name
+            path.write_text(script, encoding=encoding, newline="\n")
+            path.chmod(0o755)
+    except OSError as exc:
+        return {"ok": False, "error": str(exc)}
+    kwargs: dict[str, object] = {
+        "capture_output": True, "text": True, "encoding": encoding,
+        "errors": "replace", "timeout": 10.0,
+    }
+    if sys.platform == "win32":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    try:
+        proc = subprocess.run(
+            ["git", "config", "--global", "core.hooksPath", hooks_dir.as_posix()], **kwargs
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"ok": False, "error": str(exc)}
+    if proc.returncode != 0:
+        return {"ok": False, "error": (proc.stderr or "").strip()[:400]}
+    return {
+        "ok": True,
+        "status": "global-hooks-installed",
+        "hooks_path": str(hooks_dir),
+        "delegated": list(_DELEGATED_HOOKS),
+    }
+
+
 def install_hook(repo_path: str | Path, *, encoding: str = "utf-8") -> dict[str, object]:
     """Install the post-commit journal hook into one repository (idempotent).
 
@@ -120,10 +207,17 @@ def install_hook(repo_path: str | Path, *, encoding: str = "utf-8") -> dict[str,
         return {"ok": False, "error": str(exc)}
 
 
-def main() -> int:
-    """Hook entrypoint: log the commit from cwd, never fail the commit."""
+def main(argv: list[str] | None = None) -> int:
+    """Hook entrypoint: log the commit from cwd, never fail the commit.
+
+    Args:
+        argv: Optional CLI args; args[0] may name the data directory (the
+            global hooks dir passes it explicitly).
+    """
+    args = sys.argv[1:] if argv is None else argv
+    data_dir = args[0] if args else None
     try:
-        log_current_commit(Path.cwd())
+        log_current_commit(Path.cwd(), data_dir)
     except Exception:  # a broken journal must never break a commit
         pass
     return 0
