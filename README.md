@@ -6,6 +6,8 @@ Lightweight, cross-platform (Windows + Linux / Arch) Python TUI & CLI for tracki
 
 ![QuotaHUD showcase](docs/assets/promo-8slot-showcase-compact.gif)
 
+Development is governed by the four-article [Development Constitution](docs/CONSTITUTION.md): security, performance, bounded storage, and never endangering an account.
+
 ## Features
 
 - **Minimal dependencies**: Python 3.11+ standard library only. **Pillow is optional** (`pip install pillow`) and needed solely for multi-track pixel-art compositing — without it the quota HUD runs unchanged and the mascot stage degrades to a Placeholder Card telling you how to enable it. Zero NumPy, zero heavy UI frameworks.
