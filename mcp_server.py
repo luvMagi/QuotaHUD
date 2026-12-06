@@ -35,6 +35,29 @@ QUOTA_EXCLUDED_AGENTS: tuple[str, ...] = ("Claude",)
 _TEXT = {"type": "string"}
 _BOOL = {"type": "boolean"}
 
+# Injected into the client's system prompt via the `initialize` response, so
+# every connected CLI knows the alert semantics without a per-client skill.
+SERVER_INSTRUCTIONS = (
+    "QuotaHUD coordinates the AI CLIs working on this machine: quota headroom, "
+    "work handoffs, shared hot memories, and desktop alerts.\n"
+    "Alert severities (the `kind` of play_sound and notify): 'info' = a task "
+    "finished or a routine FYI; 'warning' = the user must make a choice or "
+    "approve something before work can continue; 'error' = something failed "
+    "and a human needs to look. Pick the matching kind; do not default "
+    "everything to info.\n"
+    "Use notify when the user should read text (set sound=true for anything "
+    "urgent); use play_sound alone when a chime is enough.\n"
+    "Before handing work to another CLI, check quota_status (USED %, 100 = "
+    "exhausted; Claude is intentionally not listed). Pass work across CLIs "
+    "with handoff_save / handoff_claim, and record machine-local pitfalls or "
+    "temporary conventions with memory_save / memory_search."
+)
+
+_KIND_DESCRIPTION = (
+    "One of: info (task finished / routine FYI), warning (the user must make "
+    "a choice), error (failure needs a human). Default info."
+)
+
 
 def _tool(name: str, description: str, properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
     """Build one MCP tool descriptor."""
@@ -112,18 +135,22 @@ TOOLS: tuple[dict[str, Any], ...] = (
     _tool(
         "notify",
         "Show a desktop notification to the user (Windows toast / Linux notify-send). "
-        "Use it to announce finished long tasks, blockers that need a human, or quota alarms.",
+        "Use it to announce finished long tasks (info), choices the user must make "
+        "before work can continue (warning), or failures and quota alarms (error).",
         {
             "title": {**_TEXT, "description": "Notification headline."},
             "message": {**_TEXT, "description": "Notification body."},
-            "sound": {**_BOOL, "description": "Also play an attention sound (default false)."},
+            "sound": {**_BOOL, "description": "Also play the attention chime for `kind` (default false)."},
+            "kind": {**_TEXT, "description": _KIND_DESCRIPTION},
         },
         ["title", "message"],
     ),
     _tool(
         "play_sound",
-        "Play a short attention sound on the user's machine (info / warning / error).",
-        {"kind": {**_TEXT, "description": "One of: info, warning, error (default info)."}},
+        "Play a short attention chime on the user's machine. The chimes are "
+        "QuotaHUD's own bundled sounds, distinct per kind and never confusable "
+        "with OS system sounds.",
+        {"kind": {**_TEXT, "description": _KIND_DESCRIPTION}},
         [],
     ),
 )
@@ -313,10 +340,10 @@ class McpServer:
         }
 
     def tool_notify(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Show a desktop notification, optionally with an attention sound."""
+        """Show a desktop notification, optionally with the kind's attention chime."""
         result = self.notifier(str(args.get("title") or ""), str(args.get("message") or ""))
         if bool(args.get("sound")):
-            result = {**result, "sound": self.sound_player("info")}
+            result = {**result, "sound": self.sound_player(str(args.get("kind") or "info"))}
         return result
 
     def tool_play_sound(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -360,6 +387,7 @@ class McpServer:
                 "protocolVersion": requested if isinstance(requested, str) and requested else PROTOCOL_VERSION,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "quotahud", "version": __version__},
+                "instructions": SERVER_INSTRUCTIONS,
             })
         if method == "ping":
             return _result(msg_id, {})

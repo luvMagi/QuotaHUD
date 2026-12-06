@@ -69,6 +69,10 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(init["protocolVersion"], "2025-06-18")
             self.assertEqual(init["serverInfo"]["name"], "quotahud")
             self.assertIn("tools", init["capabilities"])
+            # Server instructions reach the client's system prompt; they must
+            # spell out the three alert severities.
+            for kind in ("info", "warning", "error"):
+                self.assertIn(kind, init["instructions"])
 
             tools = by_id[2]["result"]["tools"]
             self.assertEqual({t["name"] for t in tools}, TOOL_NAMES)
@@ -237,6 +241,12 @@ class NotifyAndSoundToolTests(unittest.TestCase):
             result = server.tool_notify({"title": "t", "message": "m", "sound": True})
             self.assertEqual(played, ["info"])
             self.assertTrue(result["sound"]["ok"])
+
+            server.tool_notify({"title": "t", "message": "m", "sound": True, "kind": "warning"})
+            self.assertEqual(played, ["info", "warning"])  # kind routes to the chime
+
+            server.tool_notify({"title": "t", "message": "m", "kind": "error"})
+            self.assertEqual(played, ["info", "warning"])  # kind without sound stays silent
 
     def test_play_sound_normalizes_kind(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
