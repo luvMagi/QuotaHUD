@@ -1,10 +1,10 @@
-"""Permanent append-only JSONL usage ledger, read-only local token sync, and HTML chart generator.
+"""Permanent usage ledger (SQLite-backed), read-only local token sync, and HTML chart generator.
 
 Zero third-party dependencies (Python 3.11+ standard library only).
-All persistent files live strictly inside `<script_dir>/data/` (never in `~/`):
-- `data/quota_snapshots.jsonl` — append-only quota % snapshots (never auto-cleaned)
-- `data/token_events.jsonl`    — append-only deduplicated per-turn token events (never auto-cleaned)
-- `data/ingest_state.json`     — incremental scan cursor (`file -> mtime_ns`) for fast re-sync
+All persistent state lives in the unified SQLite database `data/quotahud.db`
+(see `storage.py`). Legacy JSONL files (`quota_snapshots.jsonl`,
+`token_events.jsonl`, `ingest_state.json`) were imported once by `storage.py`
+and remain on disk as a frozen cold backup; this module never writes them again.
 
 Safety guarantee:
 - Token ingestion is 100% offline read-only over local session JSONLs already written by
@@ -17,13 +17,12 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 import html
 import json
-import os
 from pathlib import Path
-import tempfile
 import time
 from typing import Any
 
 import i18n
+import storage
 
 AGENTS = ("Gemini", "Codex", "Claude")
 ACTIVE_SESSION_GAP_SECS = 15 * 60  # gaps > 15m are idle time, excluded from active tok/min
@@ -130,17 +129,17 @@ def format_usd(amount: float) -> str:
 
 
 def quota_log_path(data_dir: Path) -> Path:
-    """Return path to the permanent append-only quota snapshots JSONL."""
+    """Return path to the legacy quota snapshots JSONL (frozen cold backup)."""
     return data_dir / "quota_snapshots.jsonl"
 
 
 def token_log_path(data_dir: Path) -> Path:
-    """Return path to the permanent append-only token events JSONL."""
+    """Return path to the legacy token events JSONL (frozen cold backup)."""
     return data_dir / "token_events.jsonl"
 
 
 def ingest_state_path(data_dir: Path) -> Path:
-    """Return path to the incremental file-mtime cursor JSON."""
+    """Return path to the legacy file-mtime cursor JSON (frozen cold backup)."""
     return data_dir / "ingest_state.json"
 
 
@@ -165,35 +164,8 @@ def _local_date_hour(ts: float) -> tuple[str, int]:
     return dt.strftime("%Y-%m-%d"), dt.hour
 
 
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    """Atomically write JSON without leaving truncated files."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f"{path.stem}_", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2)
-            handle.write("\n")
-        os.replace(tmp, path)
-    except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-
-
-def _append_jsonl(path: Path, records: list[dict[str, Any]]) -> int:
-    """Append JSON lines permanently to `path` (never truncates or auto-cleans)."""
-    if not records:
-        return 0
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        for rec in records:
-            handle.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
-    return len(records)
-
-
 def append_quota_snapshots(data_dir: Path, items: list[Any], *, now_ts: float | None = None) -> int:
-    """Append one permanent snapshot record per valid agent to `data/quota_snapshots.jsonl`."""
+    """Store one permanent snapshot record per valid agent in the unified database."""
     ts = time.time() if now_ts is None else float(now_ts)
     iso = _iso_from_ts(ts)
     local_date, local_hour = _local_date_hour(ts)
@@ -221,46 +193,7 @@ def append_quota_snapshots(data_dir: Path, items: list[Any], *, now_ts: float | 
                 "resets_7d": w7.resets_at if w7 is not None else None,
             }
         )
-    return _append_jsonl(quota_log_path(data_dir), records)
-
-
-def _load_known_token_keys(data_dir: Path) -> set[str]:
-    """Load existing event keys from `data/token_events.jsonl` to guarantee zero duplicates."""
-    path = token_log_path(data_dir)
-    if not path.exists():
-        return set()
-    keys: set[str] = set()
-    try:
-        with path.open("r", encoding="utf-8", errors="ignore") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                key = rec.get("key")
-                if isinstance(key, str):
-                    keys.add(key)
-    except OSError:
-        pass
-    return keys
-
-
-def _load_ingest_mtimes(data_dir: Path) -> dict[str, int]:
-    """Load `file_path -> mtime_ns` cursor for incremental scanning."""
-    path = ingest_state_path(data_dir)
-    if not path.exists():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        files = data.get("files") if isinstance(data, dict) else None
-        if isinstance(files, dict):
-            return {str(k): int(v) for k, v in files.items() if isinstance(v, int)}
-    except (OSError, json.JSONDecodeError, ValueError):
-        pass
-    return {}
+    return storage.get_storage(data_dir).insert_quota_snapshots(records)
 
 
 def _make_token_record(
@@ -493,18 +426,19 @@ def sync_token_history(
     codex_dir: Path | None = None,
     agy_brain_dir: Path | None = None,
 ) -> dict[str, int]:
-    """Incrementally ingest local read-only CLI session logs into `data/token_events.jsonl`.
+    """Incrementally ingest local read-only CLI session logs into the unified database.
 
-    Never deletes or modifies source CLI logs and never auto-cleans `token_events.jsonl`.
-    Returns a count of newly appended events per agent.
+    Never deletes or modifies source CLI logs and never auto-cleans stored events.
+    Returns a count of newly stored events per agent.
     """
     home = Path.home()
     c_root = claude_dir if claude_dir is not None else (home / ".claude" / "projects")
     x_root = codex_dir if codex_dir is not None else (home / ".codex" / "sessions")
     a_root = agy_brain_dir if agy_brain_dir is not None else (home / ".gemini" / "antigravity-cli" / "brain")
 
-    known_keys = _load_known_token_keys(data_dir)
-    known_mtimes = _load_ingest_mtimes(data_dir)
+    store = storage.get_storage(data_dir)
+    known_keys = store.known_token_keys()
+    known_mtimes = store.ingest_mtimes()
     updated_mtimes = dict(known_mtimes)
 
     new_records: list[dict[str, Any]] = []
@@ -544,10 +478,11 @@ def sync_token_history(
 
     if new_records:
         new_records.sort(key=lambda r: r["ts"])
-        _append_jsonl(token_log_path(data_dir), new_records)
+        store.insert_token_events(new_records)
 
     if updated_mtimes != known_mtimes:
-        _atomic_write_json(ingest_state_path(data_dir), {"updated_at": time.time(), "files": updated_mtimes})
+        changed = {k: v for k, v in updated_mtimes.items() if known_mtimes.get(k) != v}
+        store.set_ingest_mtimes(changed)
 
     return added_counts
 
@@ -610,8 +545,9 @@ def summarize_history(data_dir: Path, *, days: int = 14, now_ts: float | None = 
     last_7_set = set(day_labels[-7:])
     day_set = set(day_labels)
 
-    tokens = load_jsonl(token_log_path(data_dir))
-    snaps = load_jsonl(quota_log_path(data_dir))
+    store = storage.get_storage(data_dir)
+    tokens = store.load_token_events()
+    snaps = store.load_quota_snapshots()
     custom_rates = load_custom_rates(data_dir)
 
     def _empty_bucket() -> dict[str, Any]:
