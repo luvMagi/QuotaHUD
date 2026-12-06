@@ -118,8 +118,10 @@ Clone and run, on both platforms, with nothing to install.
    or per-target alternative wins even when it is less convenient. A
    surviving exception must be user-invoked, disclose exactly what changes
    where, roll back with one command, and be self-diagnosable when stale.
-   Standing consequence: the global `core.hooksPath` installer is opt-in
-   only; the default path is batch per-repo hook installation.
+   Standing consequence: QuotaHUD installs no git hooks at all — journal
+   capture relies on agent guidance plus on-demand git scans; guidance
+   snippets for the CLIs' global memory files are provided as templates the
+   user pastes in themselves.
 5. **Never trust platform defaults.** Subprocess and file I/O always pass an
    explicit encoding (host defaults like cp932/cp1252 corrupt silently);
    paths go through `pathlib`; scripts handed to `sh` use POSIX-style paths
