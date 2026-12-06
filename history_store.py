@@ -470,8 +470,9 @@ def sync_token_history(
             if known_mtimes.get(fkey) == mtime_ns:
                 continue
             for rec in scanner(fpath):
-                if rec["key"] not in known_keys:
-                    known_keys.add(rec["key"])
+                digest = storage.token_key_digest(rec["key"])
+                if digest not in known_keys:
+                    known_keys.add(digest)
                     new_records.append(rec)
                     added_counts[agent] = added_counts.get(agent, 0) + 1
             updated_mtimes[fkey] = mtime_ns
@@ -479,6 +480,11 @@ def sync_token_history(
     if new_records:
         new_records.sort(key=lambda r: r["ts"])
         store.insert_token_events(new_records)
+
+    # Event-driven retention: fold raw events past the window into the hourly
+    # cold tier. Piggybacks on ingest -- there is deliberately no timer.
+    keep_days = storage.load_ledger_keep_days(data_dir)
+    store.rollup_token_events(keep_days=keep_days)
 
     if updated_mtimes != known_mtimes:
         changed = {k: v for k, v in updated_mtimes.items() if known_mtimes.get(k) != v}

@@ -15,20 +15,23 @@ plain JSON files and are not managed here.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 DB_FILENAME = "quotahud.db"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MEMORY_TTL_SECS = 60 * 86400  # non-pinned memories expire 60 days after last update
 ACTIVITY_TTL_SECS = 30 * 86400  # the work journal only answers "recently"; no pinning
 ACTIVITY_KINDS = ("progress", "decision", "blocker", "commit")
 ACTIVITY_SOURCES = ("agent", "git-hook", "scan")
+LEDGER_KEEP_RAW_DAYS_DEFAULT = 30  # raw token events older than this roll up hourly
 _GIT_CLIMB_LIMIT = 40
 
 _SCHEMA_STATEMENTS: tuple[str, ...] = (
@@ -42,18 +45,30 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
       UNIQUE(ts, agent))
     """,
     "CREATE INDEX IF NOT EXISTS idx_snap_agent_ts ON quota_snapshots(agent, ts)",
+    # v2 ledger shape: iso/date/hour and the two sum columns are derived on
+    # read; the dedup key is stored once as a 16-byte hash instead of twice
+    # as a TEXT primary key (table + index). ~40% smaller per row.
     """
     CREATE TABLE IF NOT EXISTS token_events(
-      key TEXT PRIMARY KEY, ts REAL NOT NULL, iso TEXT NOT NULL,
-      date TEXT NOT NULL, hour INTEGER NOT NULL,
+      id INTEGER PRIMARY KEY, key_hash BLOB NOT NULL UNIQUE,
+      ts REAL NOT NULL,
       agent TEXT NOT NULL, model TEXT NOT NULL,
       input_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL,
       cache_write_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
-      reasoning_tokens INTEGER NOT NULL, non_cache_tokens INTEGER NOT NULL,
-      total_tokens INTEGER NOT NULL)
+      reasoning_tokens INTEGER NOT NULL)
     """,
-    "CREATE INDEX IF NOT EXISTS idx_ev_date ON token_events(date)",
     "CREATE INDEX IF NOT EXISTS idx_ev_agent_ts ON token_events(agent, ts)",
+    # Cold tier: raw events older than the retention window roll up here.
+    # The hourly curves survive forever; per-event detail is the trade-off.
+    """
+    CREATE TABLE IF NOT EXISTS token_hourly(
+      date TEXT NOT NULL, hour INTEGER NOT NULL,
+      agent TEXT NOT NULL, model TEXT NOT NULL,
+      input_tokens INTEGER NOT NULL DEFAULT 0, cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_write_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+      reasoning_tokens INTEGER NOT NULL DEFAULT 0, events INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(date, hour, agent, model)) WITHOUT ROWID
+    """,
     "CREATE TABLE IF NOT EXISTS ingest_files(path TEXT PRIMARY KEY, mtime_ns INTEGER NOT NULL)",
     """
     CREATE TABLE IF NOT EXISTS app_state(
@@ -119,11 +134,75 @@ _FTS_STATEMENTS: tuple[str, ...] = (
     """,
 )
 
-_TOKEN_EVENT_FIELDS: tuple[str, ...] = (
-    "key", "ts", "iso", "date", "hour", "agent", "model",
+# Columns physically stored per token event (v2); everything else is derived.
+_TOKEN_EVENT_STORED: tuple[str, ...] = (
+    "ts", "agent", "model",
     "input_tokens", "cache_read_tokens", "cache_write_tokens",
-    "output_tokens", "reasoning_tokens", "non_cache_tokens", "total_tokens",
+    "output_tokens", "reasoning_tokens",
 )
+_TOKEN_SUM_COLUMNS: tuple[str, ...] = (
+    "input_tokens", "cache_read_tokens", "cache_write_tokens",
+    "output_tokens", "reasoning_tokens",
+)
+
+
+def token_key_digest(key: str) -> bytes:
+    """Return the 16-byte stored digest of a token event's dedup key."""
+    return hashlib.sha256(key.encode("utf-8")).digest()[:16]
+
+
+def _local_date_hour(ts: float) -> tuple[str, int]:
+    """Return local `(YYYY-MM-DD, hour_0_23)` for a UNIX timestamp.
+
+    Must stay byte-identical with the ingest-side bucketing in
+    `history_store`, or report day buckets would drift after the v2 change.
+    """
+    try:
+        dt = datetime.fromtimestamp(ts).astimezone()
+    except (OSError, OverflowError, ValueError):
+        # Windows rejects near-epoch timestamps for naive local conversion.
+        dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+    return dt.strftime("%Y-%m-%d"), dt.hour
+
+
+def _derive_event_view(row: dict[str, Any], *, key: str) -> dict[str, Any]:
+    """Rebuild the legacy full event dict from a stored v2 row."""
+    ts = float(row["ts"])
+    date, hour = _local_date_hour(ts)
+    inp = int(row["input_tokens"])
+    cread = int(row["cache_read_tokens"])
+    cwrite = int(row["cache_write_tokens"])
+    out = int(row["output_tokens"])
+    non_cache = inp + cwrite + out
+    return {
+        "key": key,
+        "ts": ts,
+        "iso": datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(),
+        "date": date,
+        "hour": hour,
+        "agent": row["agent"],
+        "model": row["model"],
+        "input_tokens": inp,
+        "cache_read_tokens": cread,
+        "cache_write_tokens": cwrite,
+        "output_tokens": out,
+        "reasoning_tokens": int(row["reasoning_tokens"]),
+        "non_cache_tokens": non_cache,
+        "total_tokens": non_cache + cread,
+    }
+
+
+def load_ledger_keep_days(data_dir: str | Path, *, encoding: str = "utf-8") -> int:
+    """Read `ledger_keep_raw_days` from `data/settings.json` (0 = keep raw forever)."""
+    settings_path = Path(data_dir) / "settings.json"
+    try:
+        raw = json.loads(settings_path.read_text(encoding=encoding))
+    except (OSError, json.JSONDecodeError):
+        return LEDGER_KEEP_RAW_DAYS_DEFAULT
+    value = raw.get("ledger_keep_raw_days") if isinstance(raw, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return LEDGER_KEEP_RAW_DAYS_DEFAULT
+    return max(0, int(value))
 
 _SNAPSHOT_FIELDS: tuple[str, ...] = (
     "ts", "iso", "date", "hour", "agent", "source",
@@ -266,6 +345,7 @@ class Storage:
         self.migration_report: dict[str, Any] = {}
         conn = self._connect()
         self._init_schema(conn)
+        self._migrate_token_events_v2(conn)
         self._migrate_legacy(conn)
         self.purge_expired_memories()
 
@@ -328,6 +408,47 @@ class Storage:
                 (key, value),
             )
 
+    def _migrate_token_events_v2(self, conn: sqlite3.Connection) -> None:
+        """Rebuild a v1 `token_events` table (TEXT key PK, derived columns) as v2.
+
+        Development-time migration for this machine's own database; detection
+        is by the presence of the dropped `iso` column.
+        """
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(token_events)")}
+        if "iso" not in cols:
+            return
+        old_rows = conn.execute(
+            "SELECT key, ts, agent, model, input_tokens, cache_read_tokens, "
+            "cache_write_tokens, output_tokens, reasoning_tokens FROM token_events"
+        ).fetchall()
+        with conn:
+            conn.execute("ALTER TABLE token_events RENAME TO token_events_v1")
+            conn.execute(
+                "CREATE TABLE token_events("
+                "id INTEGER PRIMARY KEY, key_hash BLOB NOT NULL UNIQUE, ts REAL NOT NULL, "
+                "agent TEXT NOT NULL, model TEXT NOT NULL, "
+                "input_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL, "
+                "cache_write_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, "
+                "reasoning_tokens INTEGER NOT NULL)"
+            )
+            conn.executemany(
+                "INSERT OR IGNORE INTO token_events(key_hash, ts, agent, model, "
+                "input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, "
+                "reasoning_tokens) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (token_key_digest(str(r["key"])), *[r[f] for f in _TOKEN_EVENT_STORED])
+                    for r in old_rows
+                ],
+            )
+            conn.execute("DROP TABLE token_events_v1")
+            conn.execute("DROP INDEX IF EXISTS idx_ev_date")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_ev_agent_ts ON token_events(agent, ts)")
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES('schema_version', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(SCHEMA_VERSION),),
+            )
+
     # ------------------------------------------------- one-time legacy import
 
     def _migrate_legacy(self, conn: sqlite3.Connection, *, encoding: str = "utf-8") -> None:
@@ -380,19 +501,22 @@ class Storage:
 
     # ----------------------------------------------------------- token events
 
-    def known_token_keys(self) -> set[str]:
-        """Return every stored token event key (for ingest deduplication)."""
-        rows = self._connect().execute("SELECT key FROM token_events").fetchall()
-        return {str(r["key"]) for r in rows}
+    def known_token_keys(self) -> set[bytes]:
+        """Return every stored token event key digest (for ingest deduplication)."""
+        rows = self._connect().execute("SELECT key_hash FROM token_events").fetchall()
+        return {bytes(r["key_hash"]) for r in rows}
 
     def insert_token_events(self, records: list[dict[str, Any]]) -> int:
-        """Insert normalized token events, ignoring duplicates by `key`.
+        """Insert normalized token events, ignoring duplicates by key digest.
+
+        Accepts the full legacy record shape; only the v2 stored columns are
+        kept (`iso`/`date`/`hour` and the sums are derived on read).
 
         Returns:
             The number of rows actually inserted.
         """
         rows = [
-            tuple(rec.get(f) for f in _TOKEN_EVENT_FIELDS)
+            (token_key_digest(rec["key"]), *[rec.get(f) for f in _TOKEN_EVENT_STORED])
             for rec in records
             if isinstance(rec.get("key"), str)
         ]
@@ -402,16 +526,82 @@ class Storage:
         with conn:
             before = conn.total_changes
             conn.executemany(
-                f"INSERT OR IGNORE INTO token_events({','.join(_TOKEN_EVENT_FIELDS)}) "
-                f"VALUES({','.join('?' * len(_TOKEN_EVENT_FIELDS))})",
+                "INSERT OR IGNORE INTO token_events(key_hash, ts, agent, model, "
+                "input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, "
+                "reasoning_tokens) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
             return conn.total_changes - before
 
     def load_token_events(self) -> list[dict[str, Any]]:
-        """Return all token events as plain dicts (same shape as the old JSONL)."""
-        rows = self._connect().execute("SELECT * FROM token_events ORDER BY ts").fetchall()
-        return [dict(r) for r in rows]
+        """Return all token events as plain dicts (same shape as the old JSONL).
+
+        Raw rows come back with derived `iso`/`date`/`hour`/sum fields (`key`
+        is the stored digest as hex). Rolled-up hours are synthesized as one
+        pseudo-event at the hour start, so long-range report curves survive
+        the retention window.
+        """
+        conn = self._connect()
+        events: list[dict[str, Any]] = []
+        for r in conn.execute("SELECT * FROM token_events"):
+            events.append(_derive_event_view(dict(r), key=bytes(r["key_hash"]).hex()))
+        for r in conn.execute("SELECT * FROM token_hourly"):
+            local = datetime.strptime(str(r["date"]), "%Y-%m-%d").replace(hour=int(r["hour"]))
+            row = {f: r[f] for f in _TOKEN_SUM_COLUMNS}
+            row.update({"ts": local.timestamp(), "agent": r["agent"], "model": r["model"]})
+            key = f"hourly:{r['date']}:{r['hour']}:{r['agent']}:{r['model']}"
+            events.append(_derive_event_view(row, key=key))
+        events.sort(key=lambda e: e["ts"])
+        return events
+
+    def rollup_token_events(self, *, keep_days: int, now_ts: float | None = None) -> int:
+        """Fold raw events older than the retention window into `token_hourly`.
+
+        Event-driven: called from the ingest path, never from a timer.
+
+        Args:
+            keep_days: Retention window in days; 0 disables the rollup.
+            now_ts: Clock override for tests.
+
+        Returns:
+            The number of raw rows folded away.
+        """
+        if keep_days <= 0:
+            return 0
+        cutoff = (time.time() if now_ts is None else float(now_ts)) - keep_days * 86400
+        conn = self._connect()
+        rows = conn.execute(
+            "SELECT * FROM token_events WHERE ts < ?", (cutoff,)
+        ).fetchall()
+        if not rows:
+            return 0
+        with conn:
+            for r in rows:
+                date, hour = _local_date_hour(float(r["ts"]))
+                conn.execute(
+                    "INSERT INTO token_hourly(date, hour, agent, model, input_tokens, "
+                    "cache_read_tokens, cache_write_tokens, output_tokens, reasoning_tokens, events) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1) "
+                    "ON CONFLICT(date, hour, agent, model) DO UPDATE SET "
+                    "input_tokens = input_tokens + excluded.input_tokens, "
+                    "cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens, "
+                    "cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens, "
+                    "output_tokens = output_tokens + excluded.output_tokens, "
+                    "reasoning_tokens = reasoning_tokens + excluded.reasoning_tokens, "
+                    "events = events + 1",
+                    (date, hour, r["agent"], r["model"], *[r[f] for f in _TOKEN_SUM_COLUMNS]),
+                )
+            conn.execute("DELETE FROM token_events WHERE ts < ?", (cutoff,))
+        return len(rows)
+
+    def vacuum(self) -> None:
+        """Checkpoint the WAL and VACUUM the database to reclaim file space."""
+        conn = self._connect()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.execute("VACUUM")
+        # In WAL mode VACUUM's shrink lands in the -wal file; checkpoint again
+        # so the main file size reflects the result immediately.
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     # -------------------------------------------------------- quota snapshots
 
@@ -754,6 +944,37 @@ class Storage:
                 (ts,),
             )
             return max(0, cur.rowcount)
+
+
+_LEGACY_FILES: tuple[str, ...] = (
+    "token_events.jsonl", "quota_snapshots.jsonl", "ingest_state.json", "last_snapshot.json",
+)
+
+
+def clean_legacy_files(data_dir: str | Path) -> dict[str, Any]:
+    """Delete the frozen pre-0.1.2 JSONL/JSON backups (user-invoked only).
+
+    Refuses unless the one-time import has been recorded, so the ledger can
+    never lose data that was not already in the database.
+
+    Returns:
+        ``{"ok": bool, "deleted": [names], "freed_bytes": int}`` or an error.
+    """
+    store = get_storage(data_dir)
+    if store.get_meta("migrated_legacy") is None:
+        return {"ok": False, "error": "legacy files were never imported; refusing to delete"}
+    deleted: list[str] = []
+    freed = 0
+    for name in _LEGACY_FILES:
+        path = Path(data_dir) / name
+        try:
+            if path.is_file():
+                freed += path.stat().st_size
+                path.unlink()
+                deleted.append(name)
+        except OSError as exc:
+            return {"ok": False, "error": str(exc), "deleted": deleted, "freed_bytes": freed}
+    return {"ok": True, "deleted": deleted, "freed_bytes": freed}
 
 
 _STORES: dict[str, Storage] = {}
