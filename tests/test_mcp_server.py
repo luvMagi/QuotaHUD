@@ -18,7 +18,8 @@ import storage  # noqa: E402
 
 TOOL_NAMES = {
     "quota_status", "handoff_save", "handoff_claim",
-    "memory_save", "memory_search", "notify", "play_sound",
+    "memory_save", "memory_search", "activity_log", "work_overview",
+    "notify", "play_sound",
 }
 
 
@@ -218,6 +219,99 @@ class HandoffAndMemoryToolTests(unittest.TestCase):
             search_payload = json.loads(responses[1]["result"]["content"][0]["text"])
             self.assertEqual(len(search_payload["results"]), 1)
             self.assertEqual(search_payload["results"][0]["topic"], "交接约定")
+
+
+class ActivityAndOverviewToolTests(unittest.TestCase):
+    def _server(self, tmp: str) -> mcp_server.McpServer:
+        server = mcp_server.McpServer(tmp)
+        server.repo_scanner = lambda data_dir: {"repos": [], "truncated": False}
+        return server
+
+    def test_activity_log_normalizes_kind_and_rejects_commit(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            server = self._server(tmp)
+            repo = str(Path(tmp) / "proj")
+            result = server.tool_activity_log({"repo": repo, "summary": "wired the journal", "kind": "decision"})
+            self.assertGreater(result["activity_id"], 0)
+            server.tool_activity_log({"repo": repo, "summary": "x", "kind": "commit"})  # machine-only kind
+            server.tool_activity_log({"repo": repo, "summary": "y", "kind": "bogus"})
+            rows = server.store.recent_activities(repo_key=result["repo_key"], limit=10)
+            self.assertEqual([r["kind"] for r in rows], ["progress", "progress", "decision"])
+            self.assertTrue(all(r["source"] == "agent" for r in rows))
+
+    def test_overview_sorts_by_recency_and_does_not_consume_handoffs(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            server = self._server(tmp)
+            repo_a = str(Path(tmp) / "alpha")
+            repo_b = str(Path(tmp) / "beta")
+            now = time.time()
+            key_a = storage.normalize_repo_key(repo_a)
+            key_b = storage.normalize_repo_key(repo_b)
+            server.store.log_activity(repo_key=key_a, summary="older work", now_ts=now - 3600)
+            server.store.log_activity(repo_key=key_b, summary="newest work", now_ts=now - 60)
+            server.tool_handoff_save({
+                "repo": repo_a, "branch": "main", "goal": "finish overview",
+                "blockers": "waiting for review",
+            })
+
+            result = server.tool_work_overview({})
+            self.assertEqual([r["repo_key"] for r in result["repos"]][:1], [key_b])
+            by_key = {r["repo_key"]: r for r in result["repos"]}
+            self.assertIsNotNone(by_key[key_a]["open_handoff"])
+            self.assertEqual(by_key[key_a]["open_handoff"]["goal"], "finish overview")
+            issues = {(i["origin"], i["repo_key"]) for i in result["open_issues"]}
+            self.assertIn(("handoff", key_a), issues)
+
+            # The overview must not consume the handoff: it is still claimable.
+            claimed = server.tool_handoff_claim({"repo": repo_a, "branch": "main"})
+            self.assertTrue(claimed["found"])
+
+    def test_overview_blocker_activities_and_window_filtering(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            server = self._server(tmp)
+            key = storage.normalize_repo_key(str(Path(tmp) / "proj"))
+            now = time.time()
+            server.store.log_activity(repo_key=key, summary="stuck on auth", kind="blocker", now_ts=now - 60)
+            server.store.log_activity(repo_key=key, summary="ancient", now_ts=now - 20 * 86400)
+
+            result = server.tool_work_overview({"days": 7})
+            self.assertEqual(len(result["repos"]), 1)
+            self.assertEqual(len(result["repos"][0]["recent"]), 1)  # the ancient row is outside the window
+            self.assertEqual(
+                [(i["origin"], i["text"]) for i in result["open_issues"]],
+                [("activity", "stuck on auth")],
+            )
+
+    def test_overview_merges_scanned_repos_not_in_journal(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            server = mcp_server.McpServer(tmp)
+            key = storage.normalize_repo_key(str(Path(tmp) / "known"))
+            server.store.log_activity(repo_key=key, summary="tracked work")
+            server.repo_scanner = lambda data_dir: {
+                "repos": [
+                    {"path": "C:/x/known", "repo_key": key, "last_commit_ts": 1.0, "last_commit_subject": "dup"},
+                    {"path": "C:/x/fresh", "repo_key": "c:/x/fresh", "last_commit_ts": 2.0, "last_commit_subject": "init"},
+                ],
+                "truncated": True,
+            }
+            result = server.tool_work_overview({})
+            self.assertEqual([r["path"] for r in result["scanned_repos"]], ["C:/x/fresh"])
+            self.assertTrue(result["scan_truncated"])
+
+            result = server.tool_work_overview({"include_scan": False})
+            self.assertEqual(result["scanned_repos"], [])
+
+    def test_claim_returns_recent_activities(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            server = self._server(tmp)
+            repo = str(Path(tmp) / "proj")
+            server.tool_activity_log({"repo": repo, "summary": "built the schema"})
+            server.tool_handoff_save({"repo": repo, "branch": "main", "goal": "ship it"})
+            claimed = server.tool_handoff_claim({"repo": repo, "branch": "main"})
+            self.assertTrue(claimed["found"])
+            self.assertEqual(
+                [a["summary"] for a in claimed["recent_activities"]], ["built the schema"]
+            )
 
 
 class NotifyAndSoundToolTests(unittest.TestCase):

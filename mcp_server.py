@@ -1,4 +1,4 @@
-"""MCP stdio server exposing QuotaHUD quota status, handoffs, hot memories, and desktop alerts.
+"""MCP stdio server: quota status, handoffs, hot memories, work journal, and desktop alerts.
 
 Pure standard library implementation of the MCP stdio transport (JSON-RPC 2.0,
 one message per line). Launch with `python quotahud.py --mcp` and register it
@@ -22,11 +22,16 @@ from pathlib import Path
 from typing import Any
 
 import desktop_notify
+import repo_scan
 import storage
 
 PROTOCOL_VERSION = "2025-06-18"
 MIN_REFRESH_SECS = 300.0
 CLAIM_MEMORY_LIMIT = 5
+CLAIM_ACTIVITY_LIMIT = 10
+OVERVIEW_DEFAULT_DAYS = 7
+OVERVIEW_MAX_DAYS = 30
+OVERVIEW_RECENT_PER_REPO = 5
 # Claude's usage pathway is the statusLine hook (needs a live Claude CLI session);
 # luvmagi ruled it out of the MCP quota face on 2026-12-06 as an account-safety
 # precaution. The HUD itself still shows Claude; this only filters the MCP answer.
@@ -47,6 +52,13 @@ SERVER_INSTRUCTIONS = (
     "everything to info.\n"
     "Use notify when the user should read text (set sound=true for anything "
     "urgent); use play_sound alone when a chime is enough.\n"
+    "Keep the shared work journal alive: whenever you finish a milestone, make "
+    "a decision, or hit a blocker, call activity_log with one short sentence "
+    "(kind: progress / decision / blocker). Do not log every tool call.\n"
+    "When taking over work, or when the user asks what needs pushing forward "
+    "or which projects exist, call work_overview first -- it lists repos by "
+    "recent activity, open handoffs (without claiming them), and open blockers "
+    "across all CLIs.\n"
     "Before handing work to another CLI, check quota_status (USED %, 100 = "
     "exhausted; Claude is intentionally not listed). Pass work across CLIs "
     "with handoff_save / handoff_claim, and record machine-local pitfalls or "
@@ -133,6 +145,33 @@ TOOLS: tuple[dict[str, Any], ...] = (
         ["query"],
     ),
     _tool(
+        "activity_log",
+        "Record one work-journal entry for the current repo so another agent (or "
+        "another CLI) can later see what happened here. Call it as you work: one "
+        "short sentence per milestone, decision, or blocker -- not per tool call.",
+        {
+            "repo": {**_TEXT, "description": "Project path (pass your current working directory)."},
+            "summary": {**_TEXT, "description": "One or two sentences: what was done / decided / blocked."},
+            "kind": {**_TEXT, "description": "One of: progress (default), decision, blocker."},
+            "branch": {**_TEXT, "description": "Git branch the work is on."},
+            "agent": {**_TEXT, "description": "Name of the CLI/agent writing the entry."},
+        },
+        ["repo", "summary"],
+    ),
+    _tool(
+        "work_overview",
+        "Read-only cross-repo overview: repos by most recent activity, open handoffs "
+        "(listed WITHOUT claiming them), open blockers, and git repos found under the "
+        "user's configured roots. Call it when taking over work, or when the user asks "
+        "what needs pushing forward or which projects exist.",
+        {
+            "days": {"type": "integer", "description": "Activity window in days (default 7, max 30)."},
+            "repo": {**_TEXT, "description": "Limit the overview to one project path."},
+            "include_scan": {**_BOOL, "description": "Also scan settings.json repos_roots for git repos (default true)."},
+        },
+        [],
+    ),
+    _tool(
         "notify",
         "Show a desktop notification to the user (Windows toast / Linux notify-send). "
         "Use it to announce finished long tasks (info), choices the user must make "
@@ -159,6 +198,29 @@ TOOLS: tuple[dict[str, Any], ...] = (
 def _iso(ts: float) -> str:
     """Format a UNIX timestamp as a UTC ISO-8601 string."""
     return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+
+
+def _activity_view(row: dict[str, Any]) -> dict[str, Any]:
+    """Shape one journal row for tool output (timestamps as ISO strings)."""
+    return {
+        "ts": _iso(float(row["created_ts"])),
+        "kind": row["kind"],
+        "agent": row["agent"],
+        "branch": row["branch"],
+        "summary": row["summary"],
+        "source": row["source"],
+    }
+
+
+def _handoff_view(row: dict[str, Any]) -> dict[str, Any]:
+    """Shape one open handoff for the overview (without claiming it)."""
+    return {
+        "id": row["id"],
+        "branch": row["branch"],
+        "goal": row["goal"],
+        "agent_from": row["agent_from"],
+        "created_ts": _iso(float(row["created_ts"])),
+    }
 
 
 def _snapshot_agents(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -228,6 +290,7 @@ class McpServer:
         self.notifier = desktop_notify.send_notification
         self.sound_player = desktop_notify.play_sound
         self.volume_loader = desktop_notify.load_sound_volume
+        self.repo_scanner = repo_scan.scan_repos
 
     def _chime(self, kind: str) -> dict[str, Any]:
         """Play the chime for a kind at the user's configured volume.
@@ -313,6 +376,10 @@ class McpServer:
                 {"id": m["id"], "topic": m["topic"], "content": m["content"], "pinned": bool(m["pinned"])}
                 for m in memories
             ],
+            "recent_activities": [
+                _activity_view(a)
+                for a in self.store.recent_activities(repo_key=repo_key, limit=CLAIM_ACTIVITY_LIMIT)
+            ],
         }
 
     def tool_memory_save(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -348,6 +415,126 @@ class McpServer:
             ]
         }
 
+    def tool_activity_log(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Record one agent-written work-journal entry for a repo."""
+        repo_key = storage.normalize_repo_key(str(args.get("repo") or "."))
+        kind = str(args.get("kind") or "progress")
+        if kind not in ("progress", "decision", "blocker"):
+            kind = "progress"  # 'commit' is machine-only; agents cannot claim it
+        activity_id = self.store.log_activity(
+            repo_key=repo_key,
+            summary=str(args.get("summary") or ""),
+            kind=kind,
+            branch=str(args.get("branch") or ""),
+            agent=str(args.get("agent") or ""),
+            source="agent",
+        )
+        return {"activity_id": activity_id, "repo_key": repo_key}
+
+    def tool_work_overview(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Read-only cross-repo overview; consumes nothing (handoffs stay open)."""
+        days_raw = args.get("days")
+        days = (
+            min(OVERVIEW_MAX_DAYS, int(days_raw))
+            if isinstance(days_raw, int) and days_raw > 0
+            else OVERVIEW_DEFAULT_DAYS
+        )
+        since = time.time() - days * 86400
+        repo_raw = args.get("repo")
+        repo_filter = (
+            storage.normalize_repo_key(str(repo_raw))
+            if isinstance(repo_raw, str) and repo_raw
+            else None
+        )
+
+        active = self.store.activity_repos(since_ts=since)
+        open_handoffs = self.store.open_handoffs(repo_key=repo_filter)
+        newest_handoff: dict[str, dict[str, Any]] = {}
+        for h in open_handoffs:  # rows arrive newest-first; keep the first per repo
+            newest_handoff.setdefault(str(h["repo_key"]), h)
+
+        entries: dict[str, dict[str, Any]] = {}
+        for row in active:
+            key = str(row["repo_key"])
+            if repo_filter is not None and key != repo_filter:
+                continue
+            entries[key] = {
+                "repo_key": key,
+                "last_activity_ts": _iso(float(row["last_ts"])),
+                "_sort_ts": float(row["last_ts"]),
+                "recent": [
+                    _activity_view(a)
+                    for a in self.store.recent_activities(
+                        repo_key=key, limit=OVERVIEW_RECENT_PER_REPO, since_ts=since
+                    )
+                ],
+                "open_handoff": None,
+            }
+        for key, handoff in newest_handoff.items():
+            entry = entries.get(key)
+            if entry is None:
+                # A repo with an open handoff belongs in the overview even when
+                # its journal is silent in this window.
+                entry = entries[key] = {
+                    "repo_key": key,
+                    "last_activity_ts": _iso(float(handoff["created_ts"])),
+                    "_sort_ts": float(handoff["created_ts"]),
+                    "recent": [],
+                    "open_handoff": None,
+                }
+            entry["open_handoff"] = _handoff_view(handoff)
+
+        repos = sorted(entries.values(), key=lambda e: e["_sort_ts"], reverse=True)
+        for entry in repos:
+            del entry["_sort_ts"]
+
+        open_issues = [
+            {
+                "repo_key": str(h["repo_key"]),
+                "text": str(h["blockers"]),
+                "origin": "handoff",
+                "ts": _iso(float(h["created_ts"])),
+            }
+            for h in open_handoffs
+            if str(h["blockers"]).strip()
+        ] + [
+            {
+                "repo_key": str(a["repo_key"]),
+                "text": str(a["summary"]),
+                "origin": "activity",
+                "ts": _iso(float(a["created_ts"])),
+            }
+            for a in self.store.blocker_activities(since_ts=since)
+            if repo_filter is None or str(a["repo_key"]) == repo_filter
+        ]
+
+        scanned: list[dict[str, Any]] = []
+        scan_truncated = False
+        include_scan = args.get("include_scan")
+        if include_scan is None or bool(include_scan):
+            scan = self.repo_scanner(self.data_dir)
+            scan_truncated = bool(scan.get("truncated"))
+            for repo in scan.get("repos") or []:
+                key = str(repo.get("repo_key") or "")
+                if key in entries:
+                    continue  # the journal already covers this repo
+                if repo_filter is not None and key != repo_filter:
+                    continue
+                ts = repo.get("last_commit_ts")
+                scanned.append({
+                    "path": str(repo.get("path") or ""),
+                    "last_commit_ts": _iso(float(ts)) if isinstance(ts, (int, float)) else None,
+                    "last_commit_subject": str(repo.get("last_commit_subject") or ""),
+                })
+
+        return {
+            "window_days": days,
+            "repos": repos,
+            "open_issues": open_issues,
+            "scanned_repos": scanned,
+            "scan_truncated": scan_truncated,
+        }
+
     def tool_notify(self, args: dict[str, Any]) -> dict[str, Any]:
         """Show a desktop notification, optionally with the kind's attention chime."""
         result = self.notifier(str(args.get("title") or ""), str(args.get("message") or ""))
@@ -369,6 +556,8 @@ class McpServer:
             "handoff_claim": self.tool_handoff_claim,
             "memory_save": self.tool_memory_save,
             "memory_search": self.tool_memory_search,
+            "activity_log": self.tool_activity_log,
+            "work_overview": self.tool_work_overview,
             "notify": self.tool_notify,
             "play_sound": self.tool_play_sound,
         }

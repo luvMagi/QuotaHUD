@@ -16,7 +16,7 @@ Always displays USED % with a 3-signal aviation-style progress bar:
 """
 from __future__ import annotations
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -2514,10 +2514,49 @@ def main() -> int:
     parser.add_argument("--no-open", action="store_true", help="with --report, generate HTML without opening browser")
     parser.add_argument("--sync-tokens", action="store_true", help="sync local CLI token logs into the unified database and exit")
     parser.add_argument("--json", action="store_true", dest="as_json", help="print normalized JSON and exit")
-    parser.add_argument("--mcp", action="store_true", help="run as an MCP stdio server (quota status, handoffs, hot memories)")
+    parser.add_argument("--mcp", action="store_true", help="run as an MCP stdio server (quota status, handoffs, hot memories, work journal)")
+    parser.add_argument(
+        "--install-git-hook", metavar="REPO",
+        help="install the post-commit activity journal hook into one git repository and exit",
+    )
+    parser.add_argument(
+        "--install-git-hooks-global", action="store_true",
+        help="point git's global core.hooksPath at a QuotaHUD-managed hooks dir: journals every "
+             "commit in every repo (present and future) and delegates to each repo's own hooks",
+    )
+    parser.add_argument(
+        "--clean-legacy", action="store_true",
+        help="delete the frozen pre-0.1.2 JSONL/JSON backups (only after their one-time import)",
+    )
+    parser.add_argument(
+        "--vacuum", action="store_true",
+        help="checkpoint the WAL and VACUUM the database to reclaim disk space",
+    )
     parser.add_argument("--timeout", type=float, default=15.0, help="per-provider probe timeout in seconds")
     parser.add_argument("--version", action="version", version=f"QuotaHUD {__version__}")
     args = parser.parse_args()
+
+    if args.clean_legacy:
+        result = storage.clean_legacy_files(DATA_DIR)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result.get("ok") else 1
+
+    if args.vacuum:
+        before = storage.get_storage(DATA_DIR).db_path.stat().st_size
+        storage.get_storage(DATA_DIR).vacuum()
+        after = storage.get_storage(DATA_DIR).db_path.stat().st_size
+        print(json.dumps({"ok": True, "db_bytes_before": before, "db_bytes_after": after}, indent=2))
+        return 0
+
+    if args.install_git_hook or args.install_git_hooks_global:
+        import git_hook_logger  # noqa: PLC0415 (lazy: avoid import cost on every HUD start)
+
+        if args.install_git_hooks_global:
+            result = git_hook_logger.install_global_hooks(DATA_DIR)
+        else:
+            result = git_hook_logger.install_hook(args.install_git_hook)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result.get("ok") else 1
 
     if args.mcp:
         import mcp_server  # noqa: PLC0415 (lazy: avoid import cost on every HUD start)

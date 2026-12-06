@@ -42,7 +42,10 @@ class SchemaAndDedupTests(unittest.TestCase):
 
             self.assertEqual(store.insert_token_events([_event("a", 1.0), _event("b", 2.0)]), 2)
             self.assertEqual(store.insert_token_events([_event("a", 1.0), _event("c", 3.0)]), 1)
-            self.assertEqual({e["key"] for e in store.load_token_events()}, {"a", "b", "c"})
+            self.assertEqual(
+                {e["key"] for e in store.load_token_events()},
+                {storage.token_key_digest(k).hex() for k in ("a", "b", "c")},
+            )
 
             self.assertEqual(store.insert_quota_snapshots([_snapshot(1.0), _snapshot(1.0)]), 1)
             self.assertEqual(store.insert_quota_snapshots([_snapshot(1.0), _snapshot(2.0)]), 1)
@@ -236,6 +239,210 @@ class WalConcurrencyTests(unittest.TestCase):
 
             events = store.load_token_events()
             self.assertEqual(len(events), 201)
+
+
+class LedgerV2Tests(unittest.TestCase):
+    def test_load_derives_legacy_fields_from_ts(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = storage.Storage(tmp)
+            try:
+                ts = 1765000000.0
+                store.insert_token_events([_event("k1", ts)])
+                ev = store.load_token_events()[0]
+                from datetime import datetime, timezone
+
+                self.assertEqual(ev["iso"], datetime.fromtimestamp(ts, tz=timezone.utc).isoformat())
+                local = datetime.fromtimestamp(ts).astimezone()
+                self.assertEqual(ev["date"], local.strftime("%Y-%m-%d"))
+                self.assertEqual(ev["hour"], local.hour)
+                # Sums are recomputed, not trusted from the input record.
+                self.assertEqual(ev["non_cache_tokens"], 10 + 0 + 90)
+                self.assertEqual(ev["total_tokens"], 10 + 0 + 90 + 0)
+            finally:
+                store.close()
+
+    def test_rollup_folds_old_raw_rows_into_hourly_and_preserves_sums(self) -> None:
+        import time as _time
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = storage.Storage(tmp)
+            try:
+                now = _time.time()
+                old_a = now - 40 * 86400
+                store.insert_token_events([
+                    _event("o1", old_a), _event("o2", old_a + 60),  # same local hour
+                    _event("fresh", now),
+                ])
+                before_total = sum(e["total_tokens"] for e in store.load_token_events())
+
+                folded = store.rollup_token_events(keep_days=30, now_ts=now)
+                self.assertEqual(folded, 2)
+                events = store.load_token_events()
+                self.assertEqual(len(events), 2)  # 1 fresh raw + 1 synthesized hourly
+                self.assertEqual(sum(e["total_tokens"] for e in events), before_total)
+                synthesized = [e for e in events if e["key"].startswith("hourly:")]
+                self.assertEqual(len(synthesized), 1)
+
+                # Idempotent: a second pass has nothing left to fold.
+                self.assertEqual(store.rollup_token_events(keep_days=30, now_ts=now), 0)
+                # keep_days=0 disables the rollup entirely.
+                self.assertEqual(store.rollup_token_events(keep_days=0, now_ts=now), 0)
+            finally:
+                store.close()
+
+    def test_v1_table_is_migrated_in_place(self) -> None:
+        import sqlite3
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            db_path = Path(tmp) / storage.DB_FILENAME
+            conn = sqlite3.connect(db_path)
+            with conn:
+                conn.execute(
+                    "CREATE TABLE token_events("
+                    "key TEXT PRIMARY KEY, ts REAL NOT NULL, iso TEXT NOT NULL, "
+                    "date TEXT NOT NULL, hour INTEGER NOT NULL, agent TEXT NOT NULL, "
+                    "model TEXT NOT NULL, input_tokens INTEGER NOT NULL, "
+                    "cache_read_tokens INTEGER NOT NULL, cache_write_tokens INTEGER NOT NULL, "
+                    "output_tokens INTEGER NOT NULL, reasoning_tokens INTEGER NOT NULL, "
+                    "non_cache_tokens INTEGER NOT NULL, total_tokens INTEGER NOT NULL)"
+                )
+                conn.execute(
+                    "INSERT INTO token_events VALUES('old-key', 5.0, 'x', '2026-01-01', 3, "
+                    "'Codex', 'gpt', 7, 1, 2, 3, 4, 12, 13)"
+                )
+            conn.close()
+
+            store = storage.Storage(tmp)
+            try:
+                events = store.load_token_events()
+                self.assertEqual(len(events), 1)
+                self.assertEqual(events[0]["key"], storage.token_key_digest("old-key").hex())
+                self.assertEqual(events[0]["agent"], "Codex")
+                self.assertEqual(events[0]["non_cache_tokens"], 7 + 2 + 3)
+                self.assertEqual(store.get_meta("schema_version"), "2")
+                # Dedup against the migrated row still works.
+                self.assertEqual(store.insert_token_events([_event("old-key", 5.0)]), 0)
+            finally:
+                store.close()
+
+    def test_clean_legacy_refuses_then_deletes_and_vacuum_runs(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            data_dir = Path(tmp)
+            (data_dir / "token_events.jsonl").write_text(
+                json.dumps(_event("e1", 1.0)) + "\n", encoding="utf-8"
+            )
+            try:
+                result = storage.clean_legacy_files(data_dir)  # import ran on open
+                self.assertTrue(result["ok"], result)
+                self.assertIn("token_events.jsonl", result["deleted"])
+                self.assertGreater(result["freed_bytes"], 0)
+                self.assertFalse((data_dir / "token_events.jsonl").exists())
+
+                store = storage.get_storage(data_dir)
+                self.assertEqual(len(store.load_token_events()), 1)  # ledger unaffected
+                store.vacuum()
+                self.assertEqual(len(store.load_token_events()), 1)
+            finally:
+                storage.close_storage(data_dir)
+
+    def test_clean_legacy_refuses_when_never_imported(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            data_dir = Path(tmp)
+            try:
+                store = storage.get_storage(data_dir)
+                with store._connect() as conn:  # simulate a pre-import database
+                    conn.execute("DELETE FROM meta WHERE key = 'migrated_legacy'")
+                result = storage.clean_legacy_files(data_dir)
+                self.assertFalse(result["ok"])
+                self.assertIn("refusing", result["error"])
+            finally:
+                storage.close_storage(data_dir)
+
+
+class ActivityJournalTests(unittest.TestCase):
+    def test_log_and_recent_with_window(self) -> None:
+        import time
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = storage.Storage(tmp)
+            try:
+                now = time.time()
+                store.log_activity(repo_key="k", summary="old", now_ts=now - 10 * 86400)
+                store.log_activity(repo_key="k", summary="new", kind="decision", now_ts=now)
+                store.log_activity(repo_key="other", summary="elsewhere", now_ts=now)
+
+                rows = store.recent_activities(repo_key="k", limit=10)
+                self.assertEqual([r["summary"] for r in rows], ["new", "old"])
+                windowed = store.recent_activities(repo_key="k", limit=10, since_ts=now - 86400)
+                self.assertEqual([r["summary"] for r in windowed], ["new"])
+            finally:
+                store.close()
+
+    def test_ttl_purges_entries_older_than_30_days(self) -> None:
+        import time
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = storage.Storage(tmp)
+            try:
+                now = time.time()
+                store.log_activity(repo_key="k", summary="stale", now_ts=now - 31 * 86400)
+                store.log_activity(repo_key="k", summary="fresh", now_ts=now)  # write triggers purge
+                rows = store.recent_activities(repo_key="k", limit=10)
+                self.assertEqual([r["summary"] for r in rows], ["fresh"])
+            finally:
+                store.close()
+
+    def test_commit_ref_deduplicates_per_repo(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = storage.Storage(tmp)
+            try:
+                first = store.log_activity(
+                    repo_key="k", summary="feat: x", kind="commit", ref="abc123", source="git-hook"
+                )
+                dup = store.log_activity(
+                    repo_key="k", summary="feat: x", kind="commit", ref="abc123", source="scan"
+                )
+                other_repo = store.log_activity(
+                    repo_key="k2", summary="feat: x", kind="commit", ref="abc123", source="git-hook"
+                )
+                self.assertGreater(first, 0)
+                self.assertEqual(dup, 0)
+                self.assertGreater(other_repo, 0)
+                # Empty refs (agent entries) must never collide with each other.
+                self.assertGreater(store.log_activity(repo_key="k", summary="a"), 0)
+                self.assertGreater(store.log_activity(repo_key="k", summary="b"), 0)
+            finally:
+                store.close()
+
+    def test_activity_repos_groups_and_sorts(self) -> None:
+        import time
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = storage.Storage(tmp)
+            try:
+                now = time.time()
+                store.log_activity(repo_key="a", summary="1", now_ts=now - 300)
+                store.log_activity(repo_key="a", summary="2", now_ts=now - 200)
+                store.log_activity(repo_key="b", summary="3", now_ts=now - 100)
+                rows = store.activity_repos(since_ts=now - 86400)
+                self.assertEqual([r["repo_key"] for r in rows], ["b", "a"])
+                self.assertEqual(rows[1]["entries"], 2)
+            finally:
+                store.close()
+
+    def test_open_handoffs_listing_is_read_only(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = storage.Storage(tmp)
+            try:
+                store.save_handoff(repo_key="a", branch="main", goal="g1")
+                store.save_handoff(repo_key="b", branch="main", goal="g2")
+                listed = store.open_handoffs()
+                self.assertEqual({h["repo_key"] for h in listed}, {"a", "b"})
+                self.assertEqual(len(store.open_handoffs(repo_key="a")), 1)
+                # Listing kept them open and claimable.
+                self.assertIsNotNone(store.claim_handoff(repo_key="a", branch="main"))
+            finally:
+                store.close()
 
 
 if __name__ == "__main__":
